@@ -8,7 +8,7 @@
 import type { Context } from '@phoenix-ai/cordis'
 import { defineTool } from '@phoenix-ai/dsh-tools'
 import type { GenericCallView, JsonValue, ToolResult, WebSearchResultView, WebSource } from '@phoenix-ai/dsh-tools'
-import { gatherSearchQueries, hasSearchLeadQuality, missingSearchAnchors, type WebSearchResult, type WebSearchSource } from '@phoenix-ai/dsh-web'
+import { gatherSearchQueries, hasSearchLeadQuality, missingSearchAnchors, technicalReferenceIntent, hasExplicitSearchOperators, type WebSearchResult, type WebSearchSource } from '@phoenix-ai/dsh-web'
 import type {} from '@phoenix-ai/dsh-system-prompt'
 
 /**
@@ -293,6 +293,22 @@ function mergeSearchResults(
   }
 }
 
+/** Explain a zero-exact technical result only when the normal research capability is scope-visible.
+ * @param queries - Actual validated search queries.
+ * @param sources - Returned discovery metadata, not evidence.
+ * @param researchVisible - Existing scope admission (may still be deferred).
+ * @returns Next-action guidance, or undefined.
+ */
+export function technicalZeroSearchGuidance(
+  queries: readonly string[], sources: readonly WebSearchSource[], researchVisible: boolean,
+): string | undefined {
+  const technicalQueries = queries.filter(query => technicalReferenceIntent(query))
+  // Never suggest reformulation of a batch carrying explicit source operators.
+  if (!researchVisible || queries.some(hasExplicitSearchOperators) || technicalQueries.length === 0
+    || !technicalQueries.every(query => missingSearchAnchors(query, sources).length > 0)) return undefined
+  return 'No exact technical source was established. Use the scoped research_investigate standard route via normal tool discovery if needed, preserving the manufacturer, full model and document goal. Do not guess a product URL or catalog identifier; if no source can be read, state the evidence gap.'
+}
+
 /**
  * Register the `web_search` tool and its system-prompt guidance.
  *
@@ -370,8 +386,12 @@ export function applyWebSearchTool(
     async execute(args, exec) {
       const queries = parseSearchArgs(args, maxQueries)
       const result = await runSearchQueries(ctx, queries, maxResults, exec.signal, Math.max(1, Math.floor(timeoutMs * 0.9)))
+      // Scope-visible registry capability only; it may still be deferred.
+      const next = technicalZeroSearchGuidance(queries, result.sources,
+        exec.agent !== undefined && ctx.tools.get('research_investigate', exec.agent) !== undefined)
+      const content = next === undefined ? result.content : [result.content, next].filter(Boolean).join('\n\n')
       return {
-        ...result.content !== undefined ? { content: result.content } : {},
+        ...content !== undefined ? { content } : {},
         sources: result.sources.map(projectSource),
         truncated: result.truncated,
       }

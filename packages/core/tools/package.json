@@ -30,6 +30,10 @@
       "types": "./lib/types/presentation.d.ts",
       "default": "./lib/types/presentation.js"
     },
+    "./numeric-ui-contract": {
+      "types": "./lib/types/numeric-ui-contract.d.ts",
+      "default": "./lib/types/numeric-ui-contract.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },

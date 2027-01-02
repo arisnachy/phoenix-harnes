@@ -360,3 +360,66 @@ it('does not imply that a returned result fulfilled an unsupported date qualifie
   expect(result.content).toContain('Unsupported search qualifiers are unconfirmed: after.')
   expect(result.content).toContain('Partial discovery')
 })
+
+it.each(['same', 'unavailable', 'replacement'] as const)('pins one manufacturer transaction across provider state: %s', async (mode) => {
+  const { web } = await mountWeb({ searchProvider: 'primary', searchFallbackProviders: ['alternate'] })
+  const calls: string[] = []
+  let primaryAvailable = true
+  const fallback: WebSearchProvider = {
+    ...makeSearchProvider('alternate', true, async () => ({ sources: [], truncated: false })),
+    lookupManufacturerOutcome: async (request) => {
+      calls.push('B:' + request.manufacturer)
+      return { kind: 'no_exact' }
+    },
+  }
+  web.registerSearchProvider(fallback)
+  const primary: WebSearchProvider = {
+    ...makeSearchProvider('primary', true, async () => ({ sources: [], truncated: false })),
+    available: () => primaryAvailable,
+    lookupManufacturerOutcome: async (request) => {
+      calls.push('A:' + request.manufacturer)
+      if (calls.length === 1) {
+        if (mode === 'unavailable') primaryAvailable = false
+        if (mode === 'replacement') {
+          dispose()
+          // The registry disposer is synchronous fire-and-forget; allow its
+          // own microtask to settle before replacing the same configured id.
+          await Promise.resolve()
+          web.registerSearchProvider({ ...fallback, id: 'primary' })
+        }
+        return { kind: 'no_exact' }
+      }
+      return { kind: 'match', result: { entityId: 'Q1', website: 'https://acme.example/', source: 'https://www.wikidata.org/wiki/Q1' } }
+    },
+  }
+  const dispose = web.registerSearchProvider(primary)
+  const resolution = await web.resolveManufacturer({ manufacturer: 'Acme Devices', collectionBudgetMs: 1000 }, true)
+  expect(calls).toEqual(mode === 'same' ? ['A:Acme Devices', 'A:Acme'] : ['A:Acme Devices'])
+  expect(resolution.outcome.kind).toBe(mode === 'same' ? 'match' : 'unavailable')
+  expect(resolution.queriedName).toBe(mode === 'same' ? 'Acme' : 'Acme Devices')
+})
+
+it('does not attempt a shorter manufacturer or a fallback after collection timeout', async () => {
+  const { web } = await mountWeb({ searchProvider: 'primary', searchFallbackProviders: ['alternate'] })
+  const calls: string[] = []
+  let providedSignal: AbortSignal | undefined
+  web.registerSearchProvider({
+    ...makeSearchProvider('primary', true, async () => ({ sources: [], truncated: false })),
+    lookupManufacturerOutcome: async (request, signal) => {
+      calls.push('A:' + request.manufacturer)
+      providedSignal = signal
+      return new Promise(() => {})
+    },
+  })
+  web.registerSearchProvider({
+    ...makeSearchProvider('alternate', true, async () => ({ sources: [], truncated: false })),
+    lookupManufacturerOutcome: async (request) => {
+      calls.push('B:' + request.manufacturer)
+      return { kind: 'no_exact' }
+    },
+  })
+  const result = await web.resolveManufacturer({ manufacturer: 'Acme Devices', collectionBudgetMs: 50 }, true)
+  expect(result).toEqual({ queriedName: 'Acme Devices', outcome: { kind: 'unavailable' } })
+  expect(calls).toEqual(['A:Acme Devices'])
+  expect(providedSignal?.aborted).toBe(true)
+})

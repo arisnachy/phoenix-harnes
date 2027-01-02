@@ -2,8 +2,9 @@
 import { WebError, awaitSearchWork, constrainSearchResult, definitionSearchCode, definitionSearchContext,
   definitionContextMatches, filterSearchConstraints,
   hasSearchLeadQuality, missingSearchAnchors, preciseSearchAnchors,
-  prioritizeSearchLeads, searchQueryVariants, selectSearchLeads, organizationId, websiteClaim,
-  type ManufacturerLookupRequest, type ManufacturerLookupResult, type WebSearchProvider, type WebSearchRequest,
+  prioritizeSearchLeads, searchQueryVariants, selectSearchLeads, organizationResolution, websiteClaim,
+  type ManufacturerLookupRequest, type ManufacturerLookupResult, type ManufacturerLookupOutcome,
+  type WebSearchProvider, type WebSearchRequest,
   type WebSearchResult, type WebSearchSource } from '@phoenix-ai/dsh-web'
 
 /** Public HTML or official JSON discovery engine supported by the keyless provider. */
@@ -188,16 +189,22 @@ export class FreeSearchProvider implements WebSearchProvider {
    * @returns Unique public candidate metadata, or undefined if not established.
    */
   async lookupManufacturer(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupResult | undefined> {
+    const outcome = await this.lookupManufacturerOutcome(request, signal)
+    return outcome.kind === 'match' ? outcome.result : undefined
+  }
+
+  /** Typed result from the same pinned anonymous API, same cooldown and time budget. */
+  async lookupManufacturerOutcome(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupOutcome> {
     signal?.throwIfAborted()
     const name = request.manufacturer
     if (this.manufacturerActive || this.wikidataActive || !this.available() || !this.engines.includes('wikidata')
       || typeof name !== 'string' || name.length < 2 || name.length > 60
       || !/^[\p{L}\p{N}][\p{L}\p{N} .&-]*$/u.test(name) || name.split(/\s+/u).length > 5
-      || !Number.isFinite(request.collectionBudgetMs) || request.collectionBudgetMs <= 0
-      || (this.engineCooldown.get('wikidata') ?? 0) > Date.now()) return undefined
+      || !Number.isFinite(request.collectionBudgetMs) || request.collectionBudgetMs <= 0) return { kind: 'unavailable' }
+    if ((this.engineCooldown.get('wikidata') ?? 0) > Date.now()) return { kind: 'cooldown' }
     const key = name.normalize('NFKC').trim().toLowerCase()
     const cached = this.manufacturerCache.get(key)
-    if (cached !== undefined && cached.expires > Date.now()) return cached.result
+    if (cached !== undefined && cached.expires > Date.now()) return { kind: 'match', result: cached.result }
     this.manufacturerActive = true
     const end = performance.now() + Math.min(3000, request.collectionBudgetMs)
     const api = async (params: Record<string, string>): Promise<unknown> => {
@@ -210,19 +217,22 @@ export class FreeSearchProvider implements WebSearchProvider {
       try { return JSON.parse(response.text) as unknown } catch { return undefined }
     }
     try {
-      const entityId = organizationId(await api({ action: 'wbsearchentities', search: name,
-        language: 'en', uselang: 'en', limit: '8' }), name)
-      if (entityId === undefined) return undefined
+      const response = await api({ action: 'wbsearchentities', search: name, language: 'en', uselang: 'en', limit: '8' })
+      if (response === undefined) return { kind: (this.engineCooldown.get('wikidata') ?? 0) > Date.now() ? 'cooldown' : 'unavailable' }
+      const organization = organizationResolution(response, name)
+      if (organization.kind !== 'match') return organization
+      const entityId = organization.entityId
       const website = websiteClaim(await api({ action: 'wbgetclaims', entity: entityId, property: 'P856' }), entityId)
       signal?.throwIfAborted()
-      if (website === undefined) return undefined
+      if (website === undefined)
+        return { kind: (this.engineCooldown.get('wikidata') ?? 0) > Date.now() ? 'cooldown' : 'unavailable' }
       const result = { entityId, website: website.href, source: 'https://www.wikidata.org/wiki/' + entityId }
       this.manufacturerCache.set(key, { expires: Date.now() + 30_000, result })
       if (this.manufacturerCache.size > 64) {
         const oldest = this.manufacturerCache.keys().next()
         if (!oldest.done) this.manufacturerCache.delete(oldest.value)
       }
-      return result
+      return { kind: 'match', result }
     } finally { this.manufacturerActive = false }
   }
 

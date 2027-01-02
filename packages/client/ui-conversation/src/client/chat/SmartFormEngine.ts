@@ -2,9 +2,9 @@
  * Declarative, bounded calculation runtime for model-authored forms.
  * No eval, Function, scripts, network I/O or model round trips are involved.
  */
-/**
- * A validated scalar or multiselect answer.
- */
+import { convertLength, lengthRangeIndex, lengthRangeValue, type LengthUnit, type NumericDisplayPolicy, type NumericUiOutput } from '@phoenix-ai/dsh-tools/numeric-ui-contract'
+
+/** A validated scalar or multiselect answer. */
 export type FormValue = string | number | boolean | string[]
 /**
  * Finite, bounded calculation expression tree.
@@ -58,6 +58,18 @@ export interface SmartOutput {
   readonly bands?: readonly { readonly max: number; readonly label: string }[]
 }
 
+/** Opt-in conversion outputs; never a model-authored expression or expected result. */
+export interface SmartUnitConversion {
+  readonly version: 1
+  readonly domain: { readonly min: string; readonly max: string; readonly step: string; readonly default: string }
+  readonly outputs: readonly {
+    readonly id: string
+    readonly label: string
+    readonly unit: LengthUnit
+    readonly display: NumericDisplayPolicy
+  }[]
+}
+
 /**
  * Schema-validated interactive form specification.
  */
@@ -74,6 +86,7 @@ export interface SmartFormSpec {
     readonly tags?: readonly string[]
     readonly fields: readonly SmartField[]
     readonly outputs?: readonly SmartOutput[]
+    readonly unitConversion?: SmartUnitConversion
   }
 }
 /**
@@ -98,6 +111,8 @@ export interface SmartResult {
     readonly unit?: string
     readonly band?: string
     readonly error?: string
+    /** Numeric conversion result retains exact rational, unit and actual display locale. */
+    readonly numeric?: NumericUiOutput & { readonly locale: string }
   }[]
 }
 
@@ -178,6 +193,72 @@ function validateField(v: unknown, ids: Set<string>): v is SmartField {
   return true
 }
 
+function unitContract(field: SmartField, conversion: SmartUnitConversion): string {
+  return JSON.stringify({ version: 1, kind: 'length_conversion', inputUnit: field.unit,
+    outputs: conversion.outputs.map(({ unit, display }) => ({ unit, display })),
+    domain: { min: conversion.domain.min, max: conversion.domain.max, step: conversion.domain.step } })
+}
+
+/** Read the integer position of an exact native range control, failing closed for invalid state.
+ * @param field - admitted unit field.
+ * @param conversion - admitted conversion with canonical domain.
+ * @param value - current physical value, never the slider index.
+ * @returns bounded slider coordinates or undefined.
+ */
+export function smartLengthRange(
+  field: SmartField, conversion: SmartUnitConversion, value: FormValue | undefined,
+): ReturnType<typeof lengthRangeIndex> | undefined {
+  if (typeof value !== 'string') return undefined
+  try { return lengthRangeIndex(unitContract(field,conversion),value) } catch { return undefined }
+}
+
+/** Decode a native range position, without passing physical decimals through Number.
+ * @param field - admitted unit field.
+ * @param conversion - admitted conversion with canonical domain.
+ * @param index - native integer position.
+ * @returns physical canonical value or undefined on rejected input.
+ */
+export function smartLengthRangeValue(field: SmartField, conversion: SmartUnitConversion, index: string): string | undefined {
+  try { return lengthRangeValue(unitContract(field,conversion),index) } catch { return undefined }
+}
+
+/** Only one bounded input, fixed reviewed units and explicit display policy. */
+function parseUnitConversion(raw: unknown, fields: readonly SmartField[]): SmartUnitConversion | undefined {
+  const field = fields[0]
+  if (fields.length !== 1 || field === undefined || (field.type !== 'range' && field.type !== 'number')
+    || field.required === false || field.showWhen !== undefined || field.unit === undefined
+    || field.min !== undefined || field.max !== undefined || field.step !== undefined || field.default !== undefined
+    || !isObject(raw) || !keys(raw, ['version','domain','outputs']) || raw.version !== 1
+    || !isObject(raw.domain) || !keys(raw.domain, ['min','max','step','default'])
+    || typeof raw.domain.min !== 'string' || typeof raw.domain.max !== 'string'
+    || typeof raw.domain.step !== 'string' || typeof raw.domain.default !== 'string'
+    || !Array.isArray(raw.outputs) || raw.outputs.length < 1 || raw.outputs.length > 6) return undefined
+  const ids = new Set([field.id])
+  const outputs: SmartUnitConversion['outputs'][number][] = []
+  for (const value of raw.outputs) {
+    if (!isObject(value) || !keys(value, ['id','label','unit','display']) || !id(value.id) || ids.has(value.id)
+      || !bounded(value.label,160) || typeof value.unit !== 'string' || !isObject(value.display)) return undefined
+    const d = value.display
+    let display: NumericDisplayPolicy
+    if (d.mode === 'exact_decimal' && keys(d, ['mode'])) display = Object.freeze({ mode:'exact_decimal' })
+    else if (d.mode === 'rounded' && keys(d, ['mode','digits','rounding']) && Number.isInteger(d.digits)
+      && num(d.digits) && d.digits >= 0 && d.digits <= 10 && d.rounding === 'half_away_from_zero')
+      display = Object.freeze({ mode:'rounded', digits:d.digits, rounding:'half_away_from_zero' })
+    else return undefined
+    ids.add(value.id)
+    outputs.push(Object.freeze({ id:value.id, label:value.label, unit:value.unit as LengthUnit, display }))
+  }
+  const domain = Object.freeze({ min:raw.domain.min, max:raw.domain.max, step:raw.domain.step, default:raw.domain.default })
+  const conversion = Object.freeze({ version:1 as const, domain, outputs:Object.freeze(outputs) })
+  // The shared oracle validates declared units, uniqueness, domain and default; no supplied expected result.
+  try {
+    const contract = unitContract(field,conversion)
+    convertLength(contract,domain.default,'en-US')
+    if (field.type === 'range') lengthRangeIndex(contract,domain.default)
+  } catch { return undefined }
+  return conversion
+}
+
 /** The renderer accepts only this versioned allowlisted contract. */
 /**
  * Validate an untrusted form against the native schema.
@@ -188,7 +269,7 @@ export function parseSmartForm(v: unknown): SmartFormSpec | null {
   if (!isObject(v) || !keys(v,['component','version','props']) ||
     v.component !== 'smart_form' || v.version !== 1 || !isObject(v.props)) return null
   const p = v.props
-  if (!keys(p,['id','title','kind','folder','description','source','tags','fields','outputs'])
+  if (!keys(p,['id','title','kind','folder','description','source','tags','fields','outputs','unitConversion'])
     || !id(p.id) || !bounded(p.title,140)
     || !['calculator','scientific','test','scale','survey','form'].includes(String(p.kind))
     || (p.folder !== undefined && (typeof p.folder !== 'string' || !/^[\p{L}0-9 _/-]{1,90}$/u.test(p.folder) || p.folder.includes('..')))
@@ -198,6 +279,17 @@ export function parseSmartForm(v: unknown): SmartFormSpec | null {
     || !Array.isArray(p.fields) || p.fields.length < 1 || p.fields.length > 80
     || (p.outputs !== undefined && (!Array.isArray(p.outputs) || p.outputs.length > 18))) return null
   const ids = new Set<string>()
+  if (Object.hasOwn(p, 'unitConversion')) {
+    if (p.kind !== 'calculator' || Object.hasOwn(p, 'outputs') || p.fields.length !== 1) return null
+    const field: unknown = p.fields[0]
+    if (!isObject(field) || (field.type !== 'range' && field.type !== 'number')
+      || !validateField({ ...field, type:'number' },ids)) return null
+    const fields = p.fields as readonly SmartField[]
+    const conversion = parseUnitConversion(p.unitConversion, fields)
+    if (conversion === undefined) return null
+    return Object.freeze({ ...v, props: Object.freeze({ ...p, fields: Object.freeze(fields.map(f => Object.freeze({ ...f }))),
+      unitConversion: conversion }) }) as unknown as SmartFormSpec
+  }
   for (const field of p.fields) if (!validateField(field, ids)) return null
   const outputIds = new Set<string>()
   const mustCalculate = ['calculator','scientific','test','scale'].includes(String(p.kind))
@@ -257,7 +349,8 @@ export function localToday(date: Date = new Date()): string {
 export function initialSmartValues(spec: SmartFormSpec): Record<string, FormValue> {
   const values: Record<string, FormValue> = {}
   for (const f of spec.props.fields) {
-    if (f.default !== undefined) values[f.id] = f.default
+    if (spec.props.unitConversion !== undefined) values[f.id] = spec.props.unitConversion.domain.default
+    else if (f.default !== undefined) values[f.id] = f.default
     else if (f.type === 'checkbox') values[f.id] = false
     else if (f.type === 'range') values[f.id] = f.min ?? 0
   }
@@ -361,14 +454,41 @@ function formatted(value: Scalar, precision?: number): string {
   if (typeof value === 'boolean') return value ? 'Sí' : 'No'
   return value
 }
+function calculateConversion(spec: SmartFormSpec, values: Record<string, FormValue>, locale: string): SmartResult {
+  const conversion = spec.props.unitConversion, field = spec.props.fields[0]
+  if (conversion === undefined || field === undefined) return { ready:false, missing:[], outputs:[] }
+  const input = values[field.id]
+  try {
+    if (typeof input !== 'string') throw Error('NUMERIC_UI_DECIMAL')
+    const result = convertLength(unitContract(field,conversion),input,locale)
+    return { ready:true, missing:[], outputs:result.outputs.map((output, index) => {
+      const definition = conversion.outputs[index]
+      if (definition === undefined) throw Error('NUMERIC_UI_OUTPUT')
+      const value = output.approximate && output.exactValue.denominator !== '1'
+        ? output.exactValue.numerator + '/' + output.exactValue.denominator
+        : output.approximate ? output.exactValue.numerator : output.canonicalDisplay
+      return { id:definition.id, label:definition.label, value, text:output.text,
+        numeric:Object.freeze({ ...output, locale }) }
+    }) }
+  } catch {
+    return { ready:false, missing:[field.id], outputs:conversion.outputs.map(output => ({
+      id:output.id, label:output.label, value:null, text:'-', error:'Revisa el valor, el rango, el paso o la precisión.',
+    })) }
+  }
+}
+
 /**
  * Calculate outputs without executing model-authored code.
  * @param spec - Validated form
  * @param values - Current answers
  * @param today - Calendar date used by date formulas
+ * @param locale - Actual display locale for the opt-in numeric contract only
  * @returns Validation status and derived outputs
  */
-export function calculateSmartForm(spec: SmartFormSpec, values: Record<string, FormValue>, today = localToday()): SmartResult {
+export function calculateSmartForm(
+  spec: SmartFormSpec, values: Record<string, FormValue>, today = localToday(), locale = 'es-DO',
+): SmartResult {
+  if (spec.props.unitConversion !== undefined) return calculateConversion(spec,values,locale)
   const missing = spec.props.fields.filter((field) => {
     if (!fieldVisible(field,values) || field.required === false) return false
     const value = values[field.id]

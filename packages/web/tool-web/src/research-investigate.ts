@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto'
 import { buildExpertResearchContract, type ExpertResearchContract } from './expert-research.ts'
-import { discoverTechnicalReference, publicMarkup } from './technical-reference.ts'
+import { boundedTechnicalSlice, discoverTechnicalReference, hasTechnicalReadIdentity, publicMarkup, type TechnicalReadIdentity } from './technical-reference.ts'
 import type { Context } from '@phoenix-ai/cordis'
 import { awaitSearchWork, filterSearchConstraints, originalSearchRejection,
   queryWithoutSearchOperators, searchConstraintNotice } from '@phoenix-ai/dsh-web'
@@ -99,7 +99,7 @@ function sourceKey(url: string): string {
   try { const parsed = new URL(url); parsed.hash = ''; return parsed.toString() }
   catch { return url }
 }
-function relevantExcerpt(content: string, question: string, url: string): string {
+function relevantExcerpt(content: string, question: string, url: string, technical?: TechnicalReadIdentity): string {
   const terms = researchFocus(question).slice(0, 8)
   let best = content.slice(0, 1450)
   let bestScore = -1
@@ -108,8 +108,8 @@ function relevantExcerpt(content: string, question: string, url: string): string
   // Favor a window that actually contains a relevant identity and geography;
   // never infer relevance from preceding/following generic words alone.
   for (let start = 0; start < content.length; start += 700) {
-    const window = content.slice(start, start + 1450)
-    if (!hasReadableSubject(question, url, window)) continue
+    const window = technical === undefined ? content.slice(start, start + 1450) : boundedTechnicalSlice(content, start, 1450)
+    if (!hasReadableSubject(question, url, window) || technical !== undefined && !hasTechnicalReadIdentity(window, technical)) continue
     const text = normalizeResearchText(window)
     const found = terms.filter(term => text.includes(term))
     const score = found.length * 10
@@ -119,6 +119,9 @@ function relevantExcerpt(content: string, question: string, url: string): string
       best = window
     }
   }
+  // Technical candidates must come from a verified complete-token window;
+  // never fall back to the initial arbitrary clip or trim its verified context.
+  if (technical !== undefined) return bestScore < 0 ? '' : best
   // Prefer a literal short quote from inside the winning window. A window
   // may start with navigation even though its later text contains the topic.
   // Score overlapping raw slices, never use normalized string offsets.
@@ -160,7 +163,7 @@ function hasReadableSubject(question: string, url: string, excerpt: string): boo
  */
 async function readLead(
   ctx: Pick<Context, 'web'>, question: string,
-  source: InvestigationDocument, signal: AbortSignal, technical = false,
+  source: InvestigationDocument, signal: AbortSignal, technical?: TechnicalReadIdentity,
 ): Promise<InspectedDocument | undefined> {
   try {
     const result = await awaitSearchWork(signal, () => ctx.web.fetch({ url: source.url }, signal))
@@ -198,18 +201,28 @@ async function readLead(
         body = /<body>([\s\S]*?)<\/body>/iu.exec(markup)?.[1] ?? ''
       }
     }
+    // The existing reader clips raw input at 48k. Technical evidence must
+    // establish literal identity on complete visible text before windowing.
+    if (technical !== undefined && body.length > 48_000)
+      return { ...source, status: 'not_checked', httpStatus: result.statusCode, accessedAt,
+        detail: 'Technical body exceeds the bounded complete-text reader; no identity inferred from a clipped source.' }
     const content = readableResearchExcerpt(body, result.body.kind, 48_000)
+    if (technical !== undefined && !hasTechnicalReadIdentity(content, technical))
+      return { ...source, status: 'read_off_topic', httpStatus: result.statusCode, accessedAt,
+        detail: 'The complete visible text does not contain both requested technical identity terms.' }
     if (content.length < 100) {
       return { ...source, status: 'unavailable', httpStatus: result.statusCode, accessedAt,
         detail: 'Content was too short to substantiate research claims.' }
     }
-    const excerpt = relevantExcerpt(content, question, result.url)
-    if (!hasReadableSubject(question, result.url, excerpt)) {
+    const excerpt = relevantExcerpt(content, question, result.url, technical)
+    if (!hasReadableSubject(question, result.url, excerpt) || technical !== undefined && !hasTechnicalReadIdentity(excerpt, technical)) {
       return { ...source, status: 'read_off_topic', httpStatus: result.statusCode, accessedAt,
         detail: 'The retrieved text does not establish the requested identity and topic in context; discarded from evidence.' }
     }
+    const quote = technical === undefined ? excerpt.slice(0, 280) : boundedTechnicalSlice(excerpt, 0, 280)
     return { ...source, status: 'read_relevant', httpStatus: result.statusCode, accessedAt,
-      excerpt, quote: excerpt.slice(0, 280), evidenceOwner: sourceOwner(result.url),
+      excerpt, ...(technical === undefined || hasTechnicalReadIdentity(quote, technical) ? { quote } : {}),
+      evidenceOwner: sourceOwner(result.url),
       contentSha256: createHash('sha256').update(content, 'utf8').digest('hex'),
       ...(result.truncated ? { detail: 'Source was truncated: verify full text before quoting conclusions.' } : {}) }
   } catch (error) {
@@ -251,7 +264,7 @@ export async function investigateResearch(
   const outcomes: ResearchOutcome[] = []
   const seen = new Set<string>()
   const discoveryOnly = new Set<string>()
-  const technicalExact = new Set<string>()
+  const technicalExact = new Map<string, TechnicalReadIdentity>()
   const technicalNotes: string[] = []
   const technicalQueries: string[] = []
   const technicalFailed: string[] = []
@@ -342,8 +355,11 @@ export async function investigateResearch(
         technicalFailed.push(...technical.failedQueries)
       }
     }
-    const exactTechnical = technical?.leads.filter(lead => !lead.discoveryOnly).map(lead => lead.source) ?? []
-    for (const source of exactTechnical) technicalExact.add(sourceKey(source.url))
+    const exactTechnical = technical?.leads.flatMap((lead) => {
+      if (lead.discoveryOnly || lead.identity === undefined) return []
+      technicalExact.set(sourceKey(lead.source.url), lead.identity)
+      return [lead.source]
+    }) ?? []
     for (const source of [...outcome.sources, ...exactTechnical]) {
       const key = sourceKey(source.url)
       if (seen.has(key)) continue
@@ -385,7 +401,7 @@ export async function investigateResearch(
       // no evidence, but does not discard a completed read. A caller cancellation
       // still aborts the report before any results are returned.
       const checked = await Promise.all(group.map(lead =>
-        readLead(ctx, input.question, lead, budgetSignal, technicalExact.has(sourceKey(lead.url)))))
+        readLead(ctx, input.question, lead, budgetSignal, technicalExact.get(sourceKey(lead.url)))))
       signal.throwIfAborted()
       budgetExhausted = isBudgetAborted()
       for (const doc of checked) {

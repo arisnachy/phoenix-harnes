@@ -29,6 +29,53 @@ export function organizationId(payload: unknown, manufacturer: string): string |
   return ids.size === 1 ? [...ids][0] : undefined
 }
 
+/** Internal interpretation of a bounded entity-search response. */
+export type OrganizationResolution =
+  | { readonly kind: 'match'; readonly entityId: string }
+  | { readonly kind: 'no_exact' | 'ambiguous' | 'incomplete' | 'malformed' }
+
+/**
+ * Negative evidence requires a complete valid page and zero exact declared names.
+ * Exact nonorganization/insufficient description is ambiguous, not absence.
+ * @param payload - Untrusted bounded API result.
+ * @param manufacturer - Literal name requested.
+ * @returns One exact candidate or an explicit reason no match was established.
+ */
+export function organizationResolution(payload: unknown, manufacturer: string): OrganizationResolution {
+  if (!record(payload) || payload.success !== 1 || !Array.isArray(payload.search) || 'error' in payload)
+    return { kind: 'malformed' }
+  const rows: unknown[] = payload.search
+  if (rows.length >= 8 || 'search-continue' in payload || 'continue' in payload || 'warnings' in payload)
+    return { kind: 'incomplete' }
+  // Every returned row must be interpretable; skipping malformed rows could
+  // manufacture the negative needed to shorten a compound identity.
+  const exactIds = new Set<string>()
+  const seenIds = new Set<string>()
+  for (const row of rows) {
+    if (!record(row) || !bounded(row.id, 17) || !/^Q[1-9]\d{0,15}$/u.test(row.id)
+      || !bounded(row.label, 240) || !bounded(row.description, 500) || !record(row.match)
+      || !bounded(row.match.text, 240) || typeof row.match.language !== 'string'
+      || !/^[a-z]{2,8}(?:-[a-z0-9]{1,8}){0,3}$/iu.test(row.match.language)
+      || (row.match.type !== 'label' && row.match.type !== 'alias')) return { kind: 'malformed' }
+    const aliases: unknown = row.aliases
+    if (aliases !== undefined && (!Array.isArray(aliases) || aliases.length > 16
+      || aliases.some(alias => !bounded(alias, 240)))) return { kind: 'malformed' }
+    if (seenIds.has(row.id)) return { kind: 'malformed' }
+    seenIds.add(row.id)
+    // Validate the declared hit even when it does not match the requested name.
+    const matchedText = row.match.text
+    if (row.match.type === 'label' && !exactName(row.label, matchedText)
+      || row.match.type === 'alias' && (!Array.isArray(aliases)
+        || !aliases.some(alias => exactName(alias, matchedText)))) return { kind: 'malformed' }
+    if (exactName(row.label, manufacturer) || exactName(row.match.text, manufacturer)
+      || Array.isArray(aliases) && aliases.some(alias => exactName(alias, manufacturer))) exactIds.add(row.id)
+  }
+  if (exactIds.size === 0) return { kind: 'no_exact' }
+  if (exactIds.size !== 1) return { kind: 'ambiguous' }
+  const entityId = organizationId(payload, manufacturer)
+  return entityId !== undefined && exactIds.has(entityId) ? { kind: 'match', entityId } : { kind: 'ambiguous' }
+}
+
 /** Admit only a syntactically safe public HTTPS candidate; DNS and robots checks remain governed by ctx.web.fetch.
  * @param raw - Untrusted candidate website value.
  * @returns A parsed syntactically admissible HTTPS URL, or undefined.

@@ -2960,6 +2960,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'request', description: 'Bounded manufacturer query and collection deadline budget.' }, { name: 'signal', description: 'Optional cancellation signal.' }],
         returns: 'Candidate manufacturer metadata, or undefined when unavailable.',
       },
+      {
+        signature: 'async lookupManufacturerOutcome(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupOutcome>',
+        description: 'Resolve the same configured provider; legacy absence is never a validated negative.',
+        parameters: [{ name: 'request', description: 'Literal manufacturer name and bounded collection budget.' }, { name: 'signal', description: 'Parent cancellation.' }],
+        returns: 'Structured lookup outcome, not publisher authority.',
+      },
+      {
+        signature: 'async resolveManufacturer(request: ManufacturerLookupRequest, allowShorter: boolean, signal?: AbortSignal): Promise<ManufacturerResolution>',
+        description: 'Resolve at most one literal shorter name in the exact same configured provider object. Scope change, provider replacement or unavailability ends the transaction; no failover receives the shorter name.',
+        parameters: [{ name: 'request', description: 'Literal manufacturer and bounded collection budget.' }, { name: 'allowShorter', description: 'Caller already established public document intent.' }, { name: 'signal', description: 'Parent cancellation.' }],
+        returns: 'Final literal name and typed lookup outcome.',
+      },
     ],
   },
   {
@@ -4556,7 +4568,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Inbox',
-    declaration: 'export class Inbox {\n    constructor(private readonly session: Session, private readonly notifications: InboxNotifications);\n    get nextTurn(): readonly UserMessage[];\n    get nextStep(): readonly UserMessage[];\n    get hasPending(): boolean;\n    clear(): void;\n    claim(target: InboxTarget, turn: number): UserMessage[];\n    append(target: InboxTarget, message: UserMessage): void;\n    prepend(target: InboxTarget, message: UserMessage): void;\n    replace(messageId: MessageId, newMessage: UserMessage): boolean;\n    remove(messageId: MessageId): boolean;\n    splice(target: InboxTarget, start: number, deleteCount: number, inserted: UserMessage[]): UserMessage[];\n}',
+    declaration: 'export class Inbox {\n    constructor(private readonly session: Session, private readonly notifications: InboxNotifications);\n    get nextTurn(): readonly UserMessage[];\n    get nextStep(): readonly UserMessage[];\n    get hasPending(): boolean;\n    clear(): void;\n    claim(target: InboxTarget, turn: number): UserMessage[];\n    append(target: InboxTarget, message: UserMessage): void;\n    prepend(target: InboxTarget, message: UserMessage): void;\n    replace(messageId: MessageId, newMessage: UserMessage): boolean;\n    remove(messageId: MessageId): boolean;\n    splice(target: InboxTarget, start: number, deleteCount: number, inserted: UserMessage[]): UserMessage[];\n    appendAcceptedToolContext(message: UserMessage): SessionEvent<\'agent/inbox/spliced\'> | undefined;\n}',
   },
   {
     name: 'InboxNotifications',
@@ -4823,12 +4835,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ManualCompactAgentContext extends CompactionAgentContext {\n    runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>;\n}',
   },
   {
+    name: 'ManufacturerLookupOutcome',
+    declaration: 'export type ManufacturerLookupOutcome = {\n    readonly kind: \'match\';\n    readonly result: ManufacturerLookupResult;\n} | {\n    readonly kind: \'no_exact\' | \'ambiguous\' | \'incomplete\' | \'unavailable\' | \'malformed\' | \'cooldown\';\n};',
+  },
+  {
     name: 'ManufacturerLookupRequest',
     declaration: 'export interface ManufacturerLookupRequest {\n    readonly manufacturer: string;\n    readonly collectionBudgetMs: number;\n}',
   },
   {
     name: 'ManufacturerLookupResult',
     declaration: 'export interface ManufacturerLookupResult {\n    readonly entityId: string;\n    readonly website: string;\n    readonly source: string;\n}',
+  },
+  {
+    name: 'ManufacturerResolution',
+    declaration: 'export interface ManufacturerResolution {\n    readonly queriedName: string;\n    readonly outcome: ManufacturerLookupOutcome;\n}',
   },
   {
     name: 'McpConnectorChange',
@@ -5157,6 +5177,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PublishForgeAtlasEntryRequest',
     declaration: 'export interface PublishForgeAtlasEntryRequest {\n    readonly name: string;\n    readonly summary: string;\n    readonly reusablePattern: string;\n    readonly sourceId?: string;\n}',
+  },
+  {
+    name: 'QualityInboxWitness',
+    declaration: 'export type QualityInboxWitness = (accepted: SessionEvent<\'agent/inbox/spliced\'>) => boolean;',
   },
   {
     name: 'QuestionDeadline',
@@ -6236,7 +6260,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolRuntimeScheduler',
-    declaration: 'export interface ToolRuntimeScheduler {\n    prepare(exec: ToolExecutionInput, wireOffered?: boolean): Promise<ScheduledToolPreparation>;\n    classify(exec: ToolExecutionInput, wireOffered?: boolean): ToolExecutionMode;\n    dispatch(exec: ToolRunContext): Promise<ScheduledToolDispatch>;\n    finalize(exec: ToolRunContext, result: ToolExecutionResult): Promise<ToolExecutionResult>;\n    finish(exec: ToolRunContext, result: ToolExecutionResult): ToolExecutionResult;\n}',
+    declaration: 'export interface ToolRuntimeScheduler {\n    prepare(exec: ToolExecutionInput, wireOffered?: boolean): Promise<ScheduledToolPreparation>;\n    classify(exec: ToolExecutionInput, wireOffered?: boolean): ToolExecutionMode;\n    dispatch(exec: ToolRunContext): Promise<ScheduledToolDispatch>;\n    finalize(exec: ToolRunContext, result: ToolExecutionResult): Promise<ToolExecutionResult>;\n    finish(exec: ToolRunContext, result: ToolExecutionResult): ToolExecutionResult;\n    qualityInbox(exec: ToolRunContext, result: ToolExecutionResult, event: SessionEvent<\'tool/result\'>, message: UserMessage): QualityInboxWitness | undefined;\n    commitQuality(agent: Agent, message: UserMessage, event: SessionEvent<\'user/message\'>, turn: number, step: number, signal: AbortSignal): void;\n}',
   },
   {
     name: 'ToolSchema',
@@ -6524,7 +6548,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WebSearchProvider',
-    declaration: 'export interface WebSearchProvider {\n    readonly id: string;\n    available(): boolean;\n    search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult>;\n    lookupManufacturer?(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupResult | undefined>;\n}',
+    declaration: 'export interface WebSearchProvider {\n    readonly id: string;\n    available(): boolean;\n    search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult>;\n    lookupManufacturer?(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupResult | undefined>;\n    lookupManufacturerOutcome?(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupOutcome>;\n}',
   },
   {
     name: 'WebSearchRequest',

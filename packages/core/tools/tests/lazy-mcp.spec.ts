@@ -995,6 +995,36 @@ describe('PHOENIX Local capability-aware discovery', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
+  it.each([
+    { source: 'user', denied: false, expected: true, privatePath: false },
+    { source: 'plugin', denied: false, expected: false, privatePath: false },
+    { source: 'user', denied: true, expected: false, privatePath: false },
+    { source: 'user', denied: false, expected: false, privatePath: true },
+  ] as const)('offers the technical schema only for an admitted actual root claim: $source $denied $privatePath',
+    async ({ source, denied, expected, privatePath }) => {
+      const request = 'Busca la ficha técnica oficial del procesador Intel Xeon W-2145 (solo información pública del fabricante). Verifica en la página del fabricante el tipo y las velocidades de memoria soportadas, capacidad máxima de memoria del procesador y si admite ECC. Incluye la URL oficial exacta y diferencia la capacidad del procesador de la de una placa concreta. No uses archivos personales ni datos de este equipo, no hagas cambios y no inventes información si no logras verificar la página. Utiliza búsqueda técnica y fuentes oficiales.'
+      const adapter = new NavigationAdapter([{ text: 'Fixture answer.' }])
+      const ctx = await mountAgentLoop(adapter)
+      let runs = 0
+      ctx.tools.register({ ...tool('research_investigate', 'Investigate sources'), execute: async () => { runs++; return 'not automatically executed' } })
+      for (const name of ['web_search', 'web_fetch', 'mcp__fixture__other']) ctx.tools.register(tool(name))
+      const agent = ctx.agentLoop.create(SessionId('technical-document-' + source + String(denied) + String(privatePath)), {
+        provider: 'phoenix-local', model: 'navigation-test',
+      })
+      try {
+        if (denied) await ctx.plugin(Object.assign((inner: Context) => {
+          createScope(inner, agent).ctx.tools.restrict({ deny: ['research_investigate'] })
+        }, { inject: ['tools'] }))
+        const idle = waitForIdle(ctx, agent)
+        agent.followup(message(privatePath ? '"C:/Users/Alice" W-2145 datasheet' : request,
+          source === 'user' ? { kind: 'user' } : { kind: 'plugin', plugin: 'fixture' }))
+        await idle
+        const names = adapter.requests[0]?.tools?.map(item => item.name) ?? []
+        expect(names.includes('research_investigate')).toBe(expected)
+        expect(runs).toBe(0)
+      } finally { await ctx.fiber.dispose() }
+    })
+
   it('offers actual Host compatibility evidence for natural Spanish requests', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })

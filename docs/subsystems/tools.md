@@ -469,6 +469,47 @@ How a tool wants its call shown in a UI (an editor tool-call card, a CLI log lin
 
 The full presentation field docs live in [`packages/core/tools/src/presentation.ts`](../../packages/core/tools/src/presentation.ts). The `bash` schema and executor are on [shell.md](shell.md); generic background controls are on [jobs.md](jobs.md).
 
+## Exact numeric SmartForm
+
+The opt-in length-conversion contract uses reviewed rational unit factors and canonical decimal strings rather than authored floating-point literals. A reachable grid is validated before display; a range changes a bounded integer index, which is converted back to the exact physical value. Rounded display is expressly marked approximate when necessary. The legacy form path is unchanged. The pure exported subpath performs no scripts, I/O, actions or permissions.
+
+Canvas native receipt custody is separate from the presentation contract. Only an exact closed QualityPolicy reminder tied through the accepted tool result and inbox event to the originating live receipt may be recognized; unrelated plugin/user contexts and unknown system snapshots still invalidate that shortcut. Cancellation, revocation, discard and consumption clear bounded custody without retaining a copy of the HTML.
+
+```ts type-equiv
+/** Reviewed unit identifiers; factors are exact rational metres. */
+type LengthUnit = 'mm' | 'cm' | 'm' | 'km' | 'in'
+```
+
+```ts type-equiv
+/** Exact terminating decimal, or explicit half-away-from-zero display rounding. */
+type NumericDisplayPolicy = { readonly mode: 'exact_decimal' }
+  | { readonly mode: 'rounded'; readonly digits: number; readonly rounding: 'half_away_from_zero' }
+```
+
+```ts type-equiv
+/** JSON-only length conversion definition. A caller cannot provide an oracle or scale factor. */
+interface LengthConversionContract {
+  readonly kind: 'length_conversion'
+  readonly version: 1
+  readonly inputUnit: LengthUnit
+  readonly outputs: readonly { readonly unit: LengthUnit; readonly display: NumericDisplayPolicy }[]
+  readonly domain?: { readonly min: string; readonly max: string; readonly step: string }
+}
+```
+
+```ts type-equiv
+/** Separate exact mathematics, canonical display decimal and localized visible text. */
+interface NumericUiOutput {
+  readonly unit: LengthUnit
+  readonly exactValue: { readonly numerator: string; readonly denominator: string }
+  readonly canonicalDisplay: string
+  readonly text: string
+  readonly approximate: boolean
+  readonly roundingChanged: boolean
+  readonly precisionDigits: number
+}
+```
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>

@@ -1851,7 +1851,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/guard/quality-policy/src/index.ts:30`](../packages/guard/quality-policy/src/index.ts)
+Source: [`packages/guard/quality-policy/src/index.ts:31`](../packages/guard/quality-policy/src/index.ts)
 
 <a id="phoenix-aidsh-repeat-tool-reminder"></a>
 
@@ -3432,7 +3432,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:1854`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:1862`](../packages/core/tools/src/index.ts)
 
 <a id="phoenix-aidsh-typert-loader"></a>
 
@@ -3584,7 +3584,7 @@ export interface WebRuntimeConfig {
 }
 ```
 
-Source: [`packages/web/web/src/index.ts:72`](../packages/web/web/src/index.ts)
+Source: [`packages/web/web/src/index.ts:76`](../packages/web/web/src/index.ts)
 
 <a id="phoenix-aidsh-web-app"></a>
 

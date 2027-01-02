@@ -11,6 +11,8 @@ import z from '@phoenix-ai/schemastery'
 import type {
   ManufacturerLookupRequest,
   ManufacturerLookupResult,
+  ManufacturerLookupOutcome,
+  ManufacturerResolution,
   WebFetchProvider,
   WebFetchRequest,
   WebFetchResult,
@@ -31,7 +33,7 @@ export { awaitSearchWork, constrainSearchResult, definitionSearchCode, definitio
   searchConstraintNotice, searchConstraintsUnconfirmed,
   searchQueryVariants, selectSearchLeads, technicalReferenceIntent } from './search-quality.ts'
 
-export { candidateUrl, organizationId, websiteClaim } from './manufacturer.ts'
+export { candidateUrl, organizationId, organizationResolution, websiteClaim } from './manufacturer.ts'
 
 export {
   WebError,
@@ -39,6 +41,8 @@ export {
 export type {
   ManufacturerLookupRequest,
   ManufacturerLookupResult,
+  ManufacturerLookupOutcome,
+  ManufacturerResolution,
   WebFetchBody,
   WebFetchProvider,
   WebFetchRequest,
@@ -269,6 +273,72 @@ export class WebRuntime extends Service {
     const provider = providers.find(item => item.lookupManufacturer !== undefined)
     if (provider?.lookupManufacturer === undefined) return undefined
     return provider.lookupManufacturer(request, signal)
+  }
+
+  /** Resolve the same configured provider; legacy absence is never a validated negative.
+   * @param request - Literal manufacturer name and bounded collection budget.
+   * @param signal - Parent cancellation.
+   * @returns Structured lookup outcome, not publisher authority.
+   */
+  async lookupManufacturerOutcome(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupOutcome> {
+    signal?.throwIfAborted()
+    const providers = resolveSearchProviders(this.searchProviders, this.searchProviderId, this.searchFallbackProviderIds)
+    const provider = providers.find(item => item.lookupManufacturer !== undefined || item.lookupManufacturerOutcome !== undefined)
+    if (provider?.lookupManufacturerOutcome !== undefined) return provider.lookupManufacturerOutcome(request, signal)
+    const result = await provider?.lookupManufacturer?.(request, signal)
+    return result === undefined ? { kind: 'unavailable' } : { kind: 'match', result }
+  }
+
+  /**
+   * Resolve at most one literal shorter name in the exact same configured
+   * provider object. Scope change, provider replacement or unavailability ends
+   * the transaction; no failover receives the shorter name.
+   * @param request - Literal manufacturer and bounded collection budget.
+   * @param allowShorter - Caller already established public document intent.
+   * @param signal - Parent cancellation.
+   * @returns Final literal name and typed lookup outcome.
+   */
+  async resolveManufacturer(request: ManufacturerLookupRequest, allowShorter: boolean,
+    signal?: AbortSignal): Promise<ManufacturerResolution> {
+    signal?.throwIfAborted()
+    const name = request.manufacturer
+    const unavailable = (): ManufacturerResolution => ({ queriedName: name, outcome: { kind: 'unavailable' } })
+    if (!Number.isFinite(request.collectionBudgetMs) || request.collectionBudgetMs <= 0
+      || name.length < 2 || name.length > 60 || !/^[\p{L}\p{N}][\p{L}\p{N} .&-]*$/u.test(name)
+      || name.split(/\s+/u).length > 5) return unavailable()
+    const select = () => resolveSearchProviders(this.searchProviders, this.searchProviderId, this.searchFallbackProviderIds)
+      .find(item => item.lookupManufacturer !== undefined || item.lookupManufacturerOutcome !== undefined)
+    const provider = select()
+    if (provider === undefined) return unavailable()
+    const budget = Math.min(3000, request.collectionBudgetMs)
+    const end = performance.now() + budget
+    const timer = AbortSignal.timeout(Math.ceil(budget))
+    const local = signal === undefined ? timer : AbortSignal.any([signal, timer])
+    const current = (): boolean => {
+      try { return !local.aborted && select() === provider && this.searchProviders.get(provider.id) === provider }
+      catch { return false }
+    }
+    const lookup = async (manufacturer: string): Promise<ManufacturerLookupOutcome> => {
+      const remaining = Math.floor(end - performance.now())
+      if (remaining <= 0 || !current()) return { kind: 'unavailable' }
+      try {
+        const outcome = await awaitSearchWork(local, async () => {
+          const args = { manufacturer, collectionBudgetMs: remaining }
+          if (provider.lookupManufacturerOutcome !== undefined) return provider.lookupManufacturerOutcome(args, local)
+          const result = await provider.lookupManufacturer?.(args, local)
+          return result === undefined ? { kind: 'unavailable' } as const : { kind: 'match', result } as const
+        })
+        signal?.throwIfAborted()
+        return current() ? outcome : { kind: 'unavailable' }
+      } catch { signal?.throwIfAborted(); return { kind: 'unavailable' } }
+    }
+    const first = await lookup(name)
+    const parts = name.split(/\s+/u)
+    const prefix = parts.slice(0, -1).join(' ')
+    if (!allowShorter || first.kind !== 'no_exact' || parts.length < 2 || prefix.length < 2
+      || (parts.at(-1)?.length ?? 0) < 2 || !current()) return { queriedName: name, outcome: first }
+    const second = await lookup(prefix)
+    return { queriedName: prefix, outcome: second }
   }
 }
 

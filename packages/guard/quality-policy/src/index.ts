@@ -14,6 +14,7 @@ import type { Agent } from '@phoenix-ai/dsh-agent'
 import { createUserMessage } from '@phoenix-ai/dsh-llm'
 import type { UserMessage } from '@phoenix-ai/dsh-session'
 import type { PostToolDecision, ToolExecution, ToolExecutionResult } from '@phoenix-ai/dsh-tools'
+import { nativeQualityHint, nativeQualityMutationReminder } from '@phoenix-ai/dsh-tools'
 
 /** Cordis plugin name. */
 export const name = 'quality-policy'
@@ -68,15 +69,6 @@ const DOMAIN_PATTERNS: ReadonlyArray<readonly [QualityDomain, RegExp]> = [
 ]
 
 const AUTOMATED_EVIDENCE_DOMAINS = new Set<QualityDomain>(['code', 'web', 'config'])
-
-const DOMAIN_HINTS: Record<QualityDomain, string> = {
-  code: 'Prefer one focused automated check that exercises the changed behavior; include boundary/error cases when material.',
-  web: 'Prefer a build plus one real rendered/entrypoint smoke for the changed surface; do not accept console/runtime errors or broken assets.',
-  docs: 'Inspect the final rendered/read-back artifact for completeness, consistency, formatting, links, and requested language/structure.',
-  data: 'Validate schema, nulls, ranges, units, row/record integrity, and one representative read-back.',
-  config: 'Validate parsing/loading and the consuming command or startup path, not only the edited text.',
-  generic: 'Use the cheapest check that proves the requested outcome at the real consumer boundary.',
-}
 
 /** Lossless JSON arguments have a stable enough textual projection for local classification. */
 function argumentText(argumentsValue: unknown): string {
@@ -227,10 +219,7 @@ function needsAutomatedEvidence(domains: ReadonlySet<QualityDomain>): boolean {
 }
 
 function qualityHint(domains: ReadonlySet<QualityDomain>): string {
-  const selected = [...domains]
-    .filter(domain => domain !== 'generic')
-    .map(domain => DOMAIN_HINTS[domain])
-  return selected.length === 0 ? DOMAIN_HINTS.generic : selected.join(' ')
+  return nativeQualityHint([...domains])
 }
 
 function pluginMessage(text: string, summary: string): UserMessage {
@@ -242,16 +231,6 @@ function pluginMessage(text: string, summary: string): UserMessage {
 
 function prependContext(context: UserMessage, decision: PostToolDecision): PostToolDecision {
   return { ...decision, additionalContexts: [context, ...decision.additionalContexts ?? []] }
-}
-
-function mutationReminder(domains: ReadonlySet<QualityDomain>): UserMessage {
-  return pluginMessage(
-    'Fresh verification evidence is now stale because the artifact changed. '
-      + qualityHint(domains)
-      + ' Reuse still-fresh evidence for unchanged inputs, choose cheap deterministic checks before a model judge, '
-      + 'and batch independent checks in one command or run them in parallel when possible.',
-    'verification invalidated by mutation',
-  )
 }
 
 function missingSignalHint(state: QualityState): string {
@@ -477,7 +456,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       if (result.isError) return downstream
       const wasFresh = markMutation(state, exec.arguments)
       if (!wasFresh) return downstream
-      return prependContext(mutationReminder(state.domains), downstream)
+      return prependContext(nativeQualityMutationReminder(exec, [...state.domains]), downstream)
     }
 
     if (result.isError || downstream.kind === 'block') return downstream

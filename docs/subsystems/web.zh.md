@@ -93,6 +93,23 @@ interface ManufacturerLookupResult {
 }
 ```
 
+只有完整且内部一致的否定查询允许在同一有界服务商事务中使用一次较短的字面制造商名称。服务商变更、歧义、不完整数据或取消均会停止该重试。还必须在受控读取的可见文档中核对完整型号及产品系列；网址文字或截断的标识符片段不构成证据。
+
+```ts type-equiv
+/** Same-provider lookup sequence receipt; not publisher authority. */
+interface ManufacturerResolution {
+  readonly queriedName: string
+  readonly outcome: ManufacturerLookupOutcome
+}
+```
+
+```ts type-equiv
+/** Bounded lookup outcome. no_exact is only a complete, valid result-set observation, not global nonexistence. */
+type ManufacturerLookupOutcome =
+  | { readonly kind: 'match'; readonly result: ManufacturerLookupResult }
+  | { readonly kind: 'no_exact' | 'ambiguous' | 'incomplete' | 'unavailable' | 'malformed' | 'cooldown' }
+```
+
 ## 抓取请求与结果
 
 ```ts type-equiv
@@ -226,6 +243,24 @@ async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchRes
  * @returns Candidate manufacturer metadata, or undefined when unavailable.
  */
 async lookupManufacturer(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupResult | undefined>
+
+/** Resolve the same configured provider; legacy absence is never a validated negative.
+ * @param request - Literal manufacturer name and bounded collection budget.
+ * @param signal - Parent cancellation.
+ * @returns Structured lookup outcome, not publisher authority.
+ */
+async lookupManufacturerOutcome(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupOutcome>
+
+/**
+ * Resolve at most one literal shorter name in the exact same configured
+ * provider object. Scope change, provider replacement or unavailability ends
+ * the transaction; no failover receives the shorter name.
+ * @param request - Literal manufacturer and bounded collection budget.
+ * @param allowShorter - Caller already established public document intent.
+ * @param signal - Parent cancellation.
+ * @returns Final literal name and typed lookup outcome.
+ */
+async resolveManufacturer(request: ManufacturerLookupRequest, allowShorter: boolean, signal?: AbortSignal): Promise<ManufacturerResolution>
 ```
 
 Source: [`packages/web/web/src/index.ts`](../../packages/web/web/src/index.ts)

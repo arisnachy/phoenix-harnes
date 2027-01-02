@@ -1,8 +1,8 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { PhoenixUiIcon, choosePhoenixUiIcon } from '@phoenix-ai/dsh-client-ui-primitives'
 import {
-  calculateSmartForm, fieldVisible, initialSmartValues, parseSmartForm,
-  type FormValue, type SmartField, type SmartFormSpec,
+  calculateSmartForm, fieldVisible, initialSmartValues, parseSmartForm, smartLengthRange, smartLengthRangeValue,
+  type FormValue, type SmartField, type SmartFormSpec, type SmartUnitConversion,
 } from './SmartFormEngine.ts'
 import {
   exportSmartForms, importSmartForms, libraryIndex, removeSmartForm, removeSmartRun,
@@ -17,39 +17,49 @@ import { smartAssessmentReport } from './AssessmentReportModel.ts'
 import css from './SmartFormSurface.module.css'
 
 type Panel = 'form' | 'library' | 'history'
-interface Props { readonly initial?: SmartFormSpec | undefined; readonly onAction?: CanvasAction | undefined; readonly title?: string | undefined }
+interface Props {
+  readonly initial?: SmartFormSpec | undefined
+  readonly onAction?: CanvasAction | undefined
+  readonly title?: string | undefined
+}
 function download(filename:string, contents:string):void {
-  const url=URL.createObjectURL(new Blob([contents],{type:'application/json'}))
+  const url=URL.createObjectURL(new Blob([contents],{ type:'application/json' }))
   const a=document.createElement('a')
   a.href=url;a.download=filename;a.click();URL.revokeObjectURL(url)
 }
-function Field({field,value,onChange}:{
+function Field({ field,value,onChange,conversion }:{
   readonly field:SmartField
   readonly value:FormValue|undefined
   readonly onChange:(value:FormValue|undefined)=>void
+  readonly conversion?:SmartUnitConversion | undefined
 }):ReactNode {
   const id='sf-'+field.id
-  const updateNumber=(raw:string)=>onChange(raw===''?undefined:Number(raw))
+  const exactNumeric=conversion!==undefined
+  const range=conversion!==undefined&&field.type==='range'?smartLengthRange(field,conversion,value):undefined
+  const updateNumber=(raw:string)=>{ onChange(raw===''?undefined:exactNumeric?raw:Number(raw)) }
   const text=typeof value==='string'?value:''
   return <div className={css.field} data-smart-field={field.id}>
     <label htmlFor={id} className={css.fieldLabel}>{field.label}
       {field.unit && <span className={css.unit}>{field.unit}</span>}
       {field.required!==false && <span className={css.required}> *</span>}</label>
-    {field.type==='number' && <input id={id} type="number" value={typeof value==='number'?value:''}
+    {field.type==='number' && <input id={id} type={exactNumeric?'text':'number'} value={typeof value==='number'||(exactNumeric&&typeof value==='string')?value:''}
+      inputMode={exactNumeric?'decimal':undefined} maxLength={exactNumeric?26:undefined}
       min={field.min} max={field.max} step={field.step??'any'} placeholder={field.placeholder}
       onChange={e=>updateNumber(e.currentTarget.value)}/>}
     {field.type==='range' && <div className={css.rangeRow}>
-      <input id={id} type="range" value={typeof value==='number'?value:field.min??0}
-        min={field.min} max={field.max} step={field.step??1}
-        onChange={e=>updateNumber(e.currentTarget.value)}/>
-      <output htmlFor={id}>{String(value??field.min??0)}</output></div>}
+      {conversion===undefined?<input id={id} type="range" value={typeof value==='number'?value:field.min??0}
+        min={field.min} max={field.max} step={field.step??1} onChange={(e)=>{ updateNumber(e.currentTarget.value) }}/>
+        :<input id={id} type="range" value={range?.index??0} min={0} max={range?.maxIndex??0} step={1}
+          disabled={range===undefined} aria-valuetext={range===undefined?undefined:String(value)+' '+(field.unit??'')}
+          onChange={(e)=>{ onChange(smartLengthRangeValue(field,conversion,e.currentTarget.value)) }}/>}
+      <output htmlFor={id}>{conversion===undefined?String(value??field.min??0):range===undefined?'—':String(value)}</output></div>}
     {(field.type==='text'||field.type==='date'||field.type==='time') &&
       <input id={id} type={field.type} value={text} placeholder={field.placeholder}
         onChange={e=>onChange(e.currentTarget.value||undefined)}/>}
     {field.type==='textarea' && <textarea id={id} rows={3} maxLength={3000} value={text}
       placeholder={field.placeholder} onChange={e=>onChange(e.currentTarget.value||undefined)}/>}
     {field.type==='select' && <select id={id} value={value===undefined?'':String(value)}
-      onChange={e=>{
+      onChange={(e)=>{
         const raw=e.currentTarget.value
         onChange(raw===''?undefined:field.options?.find(o=>String(o.value)===raw)?.value??raw)
       }}>
@@ -70,12 +80,30 @@ function Field({field,value,onChange}:{
     {field.description && <span className={css.hint}>{field.description}</span>}
   </div>
 }
+function configuredNumericLocale():string {
+  const preferred = typeof document === 'undefined' ? '' : document.documentElement.lang.trim()
+  const fallback = typeof navigator === 'undefined' ? '' : navigator.language
+  for (const locale of [preferred,fallback,'es-DO']) {
+    if (!locale) continue
+    try { if (Intl.NumberFormat.supportedLocalesOf([locale]).length === 1) return locale } catch { /* invalid locale */ }
+  }
+  return 'es-DO'
+}
+function spokenNumericText(text:string,locale:string,approximate:boolean):string {
+  if (!approximate) return text
+  const language=locale.split('-')[0]?.toLowerCase()
+  const prefix=language==='es'?'Aproximadamente':language==='zh'?'约':'Approximately'
+  return prefix+' '+text.replace(/^≈\s*/u,'')
+}
 const defaultFormPrompt='Construye una interfaz nativa de PHOENIX en un bloque generative-ui JSON con component smart_form y version 1. Incluye props.id, props.title, props.kind, props.folder, props.fields y props.outputs. Campos: {id,label,type,required,min,max,step,unit,options:[{label,value}]}; tipos number,range,text,textarea,date,time,select,radio,checkbox. Salidas: {id,label,expression,precision,unit,bands:[{max,label}]}. Expresiones JSON sin JavaScript: {field:"id"}, {constant:2}, {today:true}, o {op:"add|sub|mul|div|pow|sqrt|ln|log10|sin|cos|tan|floor|round|days_between|add_days|if|eq|gt|lt",args:[...]}. Usa fórmulas documentadas, unidades explícitas y no inventes validez clínica.'
+  + ' Para conversiones de longitud conocidas usa kind calculator, un campo number/range con unit mm|cm|m|km|in y sin min/max/step/default en el campo, '
+  + 'props.unitConversion {version:1,domain:{min:"0",max:"1000",step:"0.5",default:"10"},outputs:[{id,label,unit,display:{mode:"exact_decimal"}}]}; no uses props.outputs a la vez. '
+  + 'Redondeo solo explícito: display:{mode:"rounded",digits:2,rounding:"half_away_from_zero"}. El motor usa factores fijos, no fórmulas del modelo.'
 
 const assessmentPrompt='Crea una evaluación universal completa y funcional en PHOENIX, usando generative-ui JSON con component scale_form y version 1. Incluye props.title, description, source, version, population, administration:[{id,title,instruction,phase:"prepare|administer|score"}], items:[{id,question,help,options:[{label,score}]}], scoring:{min,max,direction,note}, bands y, si hay dimensiones, domains:[{id,label,items:[ids]}]. Comprueba puntuaciones, rangos, dimensiones y procedencia antes de entregar. Si solicito una escala clínica con nombre propio, consulta su protocolo y versión lingüística autorizada; no inventes estímulos protegidos, validación ni puntos de corte. Si el procedimiento no se puede verificar, indica que es solo un registro no validado y qué falta. Para fórmulas no aditivas usa smart_form con expressions dependientes de campos. No entregues una tarjeta decorativa ni dos campos de registro como si fueran una prueba completa.'
 
 /** Model-facing component is declarative: all persistence and execution happen only in the client. */
-export function SmartFormWorkspace({initial,onAction,title}:Props):ReactNode {
+export function SmartFormWorkspace({ initial,onAction,title }:Props):ReactNode {
   const [active,setActive]=useState<SmartFormSpec|undefined>(initial)
   const [panel,setPanel]=useState<Panel>(initial?'form':'library')
   const [values,setValues]=useState<Record<string,FormValue>>(()=>initial?initialSmartValues(initial):{})
@@ -89,17 +117,18 @@ export function SmartFormWorkspace({initial,onAction,title}:Props):ReactNode {
   const [assessmentId,setAssessmentId]=useState<string|null>(null)
   const [assessments,setAssessments]=useState<ScaleFormSpec[]>([])
   const [usageAuthorized,setUsageAuthorized]=useState(false)
-  const [reportIdentity,setReportIdentity]=useState({participant:'',professional:'',context:'',observations:'',recommendations:''})
-  const current=useMemo(()=>active?calculateSmartForm(active,values):null,[active,values])
+  const [reportIdentity,setReportIdentity]=useState({ participant:'',professional:'',context:'',observations:'',recommendations:'' })
+  const numericLocale=active?.props.unitConversion===undefined?'es-DO':configuredNumericLocale()
+  const current=useMemo(()=>active?calculateSmartForm(active,values,undefined,numericLocale):null,[active,values,numericLocale])
   const allForms=useMemo(()=>{
-    const map=new Map<string,{spec:SmartFormSpec;revision:number}>()
-    for(const spec of starterForms)map.set(spec.props.id,{spec,revision:0})
-    for(const stored of library)map.set(stored.spec.props.id,{spec:stored.spec,revision:stored.revision})
+    const map=new Map<string,{ spec:SmartFormSpec;revision:number }>()
+    for(const spec of starterForms)map.set(spec.props.id,{ spec,revision:0 })
+    for(const stored of library)map.set(stored.spec.props.id,{ spec:stored.spec,revision:stored.revision })
     return [...map.values()]
   },[library])
   const filtered=useMemo(()=>{
     const normalized=filter.trim().toLocaleLowerCase('es')
-    return allForms.filter(({spec})=>
+    return allForms.filter(({ spec })=>
       [spec.props.title,spec.props.id,spec.props.folder??'General',...(spec.props.tags??[])]
         .join(' ').toLocaleLowerCase('es').includes(normalized))
       .sort((a,b)=>(a.spec.props.folder??'General').localeCompare(b.spec.props.folder??'General')||
@@ -107,19 +136,17 @@ export function SmartFormWorkspace({initial,onAction,title}:Props):ReactNode {
   },[allForms,filter])
   const open=(spec:SmartFormSpec):void=>{
     setActive(spec);setValues(initialSmartValues(spec));setFolder(spec.props.folder??'General')
-    setIncludeAnswers(false);setReportIdentity({participant:'',professional:'',context:'',observations:'',recommendations:''});setPanel('form');setMessage('')
+    setIncludeAnswers(false);setReportIdentity({ participant:'',professional:'',context:'',observations:'',recommendations:'' });setPanel('form');setMessage('')
   }
   const setValue=(id:string,v:FormValue|undefined):void=>{
-    setValues(old=>{
-      const next={...old}
-      if(v===undefined)delete next[id]
-      else next[id]=v
-      return next
-    });setMessage('')
+    setValues(old=>v===undefined
+      ? Object.fromEntries(Object.entries(old).filter(([key])=>key!==id))
+      : { ...old, [id]:v })
+    setMessage('')
   }
   const saveDefinition=():void=>{
     if(!active)return
-    const parsed=parseSmartForm({...active,props:{...active.props,folder:folder.trim()}})
+    const parsed=parseSmartForm({ ...active,props:{ ...active.props,folder:folder.trim() } })
     if(!parsed){setMessage('Carpeta no válida. Usa letras, números, /, _ o guiones.');return}
     const result=saveSmartForm(parsed)
     setLibrary(savedForms())
@@ -175,7 +202,7 @@ export function SmartFormWorkspace({initial,onAction,title}:Props):ReactNode {
     'Este es el índice de formularios guardados en PHOENIX. Pídeme abrir un formulario para enviarte su definición completa: '+JSON.stringify(libraryIndex()),'draft')
   return <section className={css.surface} data-generative-ui={initial?'smart_form':'smart_form_library'}>
     <header className={css.heading}>
-      <span className={css.emblem}><PhoenixUiIcon name={choosePhoenixUiIcon(active?.props.title ?? title ?? "calculadora")} size={19} label={active?.props.title ?? title ?? "calculadora"}/></span>
+      <span className={css.emblem}><PhoenixUiIcon name={choosePhoenixUiIcon(active?.props.title ?? title ?? 'calculadora')} size={19} label={active?.props.title ?? title ?? 'calculadora'}/></span>
       <div><h3>{active&&panel==='form'?active.props.title:title??'Biblioteca inteligente de PHOENIX'}</h3>
         <p>{panel==='form'?active?.props.description:'Calculadoras, pruebas, escalas y formularios reutilizables'}</p>
       </div>
@@ -189,12 +216,15 @@ export function SmartFormWorkspace({initial,onAction,title}:Props):ReactNode {
       <div className={css.metadata}><span>{active.props.kind}</span><span>{active.props.folder??'General'}</span>
         <span>{active.props.fields.length} campos</span></div>
       <div className={css.fields}>{active.props.fields.filter(f=>fieldVisible(f,values)).map(f=>
-        <Field key={f.id} field={f} value={values[f.id]} onChange={v=>setValue(f.id,v)}/>)}</div>
-      {active.props.outputs&&active.props.outputs.length>0&&<section className={css.outputs} aria-live="polite">
+        <Field key={f.id} field={f} value={values[f.id]} conversion={active.props.unitConversion}
+          onChange={(v)=>{ setValue(f.id,v) }}/>)}</div>
+      {((active.props.outputs?.length??0)>0||active.props.unitConversion!==undefined)&&<section className={css.outputs} aria-live="polite">
         <h4>Resultados calculados</h4>
         {current?.missing.length?<p className={css.hint}>Completa los campos obligatorios ({current.missing.length} pendientes).</p>:null}
         <div className={css.outputGrid}>{current?.outputs.map(o=><div key={o.id} className={css.output}>
-          <span>{o.label}</span><strong>{o.text} {o.unit??''}</strong>
+          <span>{o.label}</span>{o.numeric!==undefined
+            ? <output aria-label={spokenNumericText(o.text,o.numeric.locale,o.numeric.approximate)}><strong>{o.text}</strong></output>
+            : <strong>{o.text} {o.unit??''}</strong>}
           {o.band&&<small>{o.band}</small>}
           {o.error&&<small className={css.error}>{o.error}</small>}
         </div>)}</div>
@@ -202,7 +232,7 @@ export function SmartFormWorkspace({initial,onAction,title}:Props):ReactNode {
       <div className={css.formToolbar}>
         {library.find(saved=>saved.spec.props.id===active.props.id)?.history?.length ?
           <label className={css.folderLabel}>Versiones anteriores
-            <select value="" onChange={e=>{
+            <select value="" onChange={(e)=>{
               const saved=library.find(item=>item.spec.props.id===active.props.id)
               const previous=saved?.history?.find(v=>String(v.revision)===e.currentTarget.value)
               if(previous){open(previous.spec);setMessage('Versión antigua abierta. Pulsa Guardar plantilla para restaurarla como nueva revisión.')}
@@ -233,23 +263,23 @@ export function SmartFormWorkspace({initial,onAction,title}:Props):ReactNode {
           <div className={css.reportEditorFields}>
             <label>Persona evaluada / código
               <input type="text" maxLength={120} value={reportIdentity.participant}
-                onChange={e=>{const value=e.currentTarget.value;setReportIdentity(old=>({...old,participant:value}))}}/>
+                onChange={(e)=>{const value=e.currentTarget.value;setReportIdentity(old=>({ ...old,participant:value }))}}/>
             </label>
             <label>Profesional responsable y matrícula
               <input type="text" maxLength={120} value={reportIdentity.professional}
-                onChange={e=>{const value=e.currentTarget.value;setReportIdentity(old=>({...old,professional:value}))}}/>
+                onChange={(e)=>{const value=e.currentTarget.value;setReportIdentity(old=>({ ...old,professional:value }))}}/>
             </label>
             <label>Motivo y contexto
               <textarea rows={2} maxLength={1500} value={reportIdentity.context}
-                onChange={e=>{const value=e.currentTarget.value;setReportIdentity(old=>({...old,context:value}))}}/>
+                onChange={(e)=>{const value=e.currentTarget.value;setReportIdentity(old=>({ ...old,context:value }))}}/>
             </label>
             <label>Observaciones documentadas
               <textarea rows={2} maxLength={2500} value={reportIdentity.observations}
-                onChange={e=>{const value=e.currentTarget.value;setReportIdentity(old=>({...old,observations:value}))}}/>
+                onChange={(e)=>{const value=e.currentTarget.value;setReportIdentity(old=>({ ...old,observations:value }))}}/>
             </label>
             <label>Recomendaciones del profesional
               <textarea rows={2} maxLength={2500} value={reportIdentity.recommendations}
-                onChange={e=>{const value=e.currentTarget.value;setReportIdentity(old=>({...old,recommendations:value}))}}/>
+                onChange={(e)=>{const value=e.currentTarget.value;setReportIdentity(old=>({ ...old,recommendations:value }))}}/>
             </label>
           </div>
         </details>
@@ -262,7 +292,7 @@ export function SmartFormWorkspace({initial,onAction,title}:Props):ReactNode {
       </>}
       <p className={css.footnote}>Cálculo local mediante reglas declaradas. {active.props.source?
         'Fuente declarada: '+active.props.source:'Fuente no verificada.'}
-        {['scale','test'].includes(active.props.kind)?' Verificar versión, licencia y validación clínica antes de tomar decisiones.':''}
+      {['scale','test'].includes(active.props.kind)?' Verificar versión, licencia y validación clínica antes de tomar decisiones.':''}
       </p>
     </>}
     {panel==='library'&&<>
@@ -272,7 +302,7 @@ export function SmartFormWorkspace({initial,onAction,title}:Props):ReactNode {
         <button type="button" onClick={()=>download('phoenix-biblioteca-formularios.json',exportSmartForms())}>Exportar</button>
         <label className={css.fileImport}>Importar
           <input type="file" accept=".json,application/json"
-            onChange={e=>{void onImport(e.currentTarget.files?.[0]);e.currentTarget.value=''}}/></label>
+            onChange={(e)=>{void onImport(e.currentTarget.files?.[0]);e.currentTarget.value=''}}/></label>
       </div>
       <section className={css.catalog} aria-label="Instrumentos profesionales verificados">
         <h4>Instrumentos reales · medicina, psicología y neuropsicología</h4>
@@ -285,7 +315,7 @@ export function SmartFormWorkspace({initial,onAction,title}:Props):ReactNode {
           <label className={css.fileImport}>Importar instrumento autorizado (JSON)
             <input type="file" accept=".json,application/json"
               disabled={!usageAuthorized} aria-label="Importar instrumento autorizado"
-              onChange={e=>{void importAssessment(e.currentTarget.files?.[0]);e.currentTarget.value=''}}/>
+              onChange={(e)=>{void importAssessment(e.currentTarget.files?.[0]);e.currentTarget.value=''}}/>
           </label>
         </div>
         <p>Los catálogos identifican preguntas disponibles, versiones y restricciones
@@ -308,9 +338,9 @@ export function SmartFormWorkspace({initial,onAction,title}:Props):ReactNode {
                 {entry.spec?'Consultar fuente':'Consultar licencia'}</a>
             </div>
           </article>)}
-        {assessmentCatalog.filter(entry=>entry.id===assessmentId&&entry.spec).map(entry=>
-          <ScaleForm key={entry.id} spec={entry.spec!} onAction={onAction}
-            verified={entry.access==='reproducible'} />)}
+        {assessmentCatalog.map(entry=>entry.id===assessmentId&&entry.spec!==undefined
+          ? <ScaleForm key={entry.id} spec={entry.spec} onAction={onAction}
+            verified={entry.access==='reproducible'} /> : null)}
         {assessments.map((spec,index)=>assessmentId==='import:'+spec.props.title&&
           <ScaleForm key={index} spec={spec} onAction={onAction} verified={false}/>)}
         {assessments.map(spec=><button key={spec.props.title} type="button"
@@ -319,7 +349,7 @@ export function SmartFormWorkspace({initial,onAction,title}:Props):ReactNode {
         </button>)}
       </section>
       {filtered.length===0&&<p className={css.hint}>No hay formularios de cálculo con ese término.</p>}
-      <div className={css.catalog}>{filtered.map(({spec,revision})=>
+      <div className={css.catalog}>{filtered.map(({ spec,revision })=>
         <article className={css.catalogItem} key={spec.props.id}>
           <div><small>{spec.props.folder??'General'} · {spec.props.kind} · {revision?'rev '+revision:'ejemplo inicial'}</small>
             <h4>{spec.props.title}</h4>{spec.props.description&&<p>{spec.props.description}</p>}</div>

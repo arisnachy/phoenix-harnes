@@ -112,6 +112,17 @@ export interface ManufacturerLookupResult {
   readonly source: string
 }
 
+/** Same-provider lookup sequence receipt; not publisher authority. */
+export interface ManufacturerResolution {
+  readonly queriedName: string
+  readonly outcome: ManufacturerLookupOutcome
+}
+
+/** Bounded lookup outcome. no_exact is only a complete, valid result-set observation, not global nonexistence. */
+export type ManufacturerLookupOutcome =
+  | { readonly kind: 'match'; readonly result: ManufacturerLookupResult }
+  | { readonly kind: 'no_exact' | 'ambiguous' | 'incomplete' | 'unavailable' | 'malformed' | 'cooldown' }
+
 /**
  * A search-capable backend. Registered with `ctx.web.registerSearchProvider`.
  * `id` is a stable string, unique within the search capability kind.
@@ -128,6 +139,8 @@ export interface WebSearchProvider {
    * @returns Candidate public metadata or undefined.
    */
   lookupManufacturer?(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupResult | undefined>
+  /** Optional typed lookup; absence/legacy undefined must never imply no_exact. */
+  lookupManufacturerOutcome?(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupOutcome>
 }
 
 /**

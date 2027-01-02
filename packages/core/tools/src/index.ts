@@ -1,5 +1,9 @@
-import { CanvasReceiptAuthority } from './canvas-receipt-authority.ts'
+import { CanvasReceiptAuthority, type QualityInboxWitness } from './canvas-receipt-authority.ts'
+import { transferQualityReminders } from './native-quality-context.ts'
+export { nativeQualityHint, nativeQualityMutationReminder } from './native-quality-context.ts'
 import { canvasReceiptGuidance } from './canvas-receipt-window.ts'
+import { parseNaturalTechnicalDocument } from './technical-document-intent.ts'
+export { parseNaturalTechnicalDocument } from './technical-document-intent.ts'
 import { environmentStartingTools, environmentProbeDenied } from './environment-awareness.ts'
 export type { EnvironmentObservation } from './environment-awareness.ts'
 import { recentCapabilityReceipt, recentSessionNumericTools } from './local-capability-history.js'
@@ -17,7 +21,7 @@ import type { CallId, ContentBlock, ToolSchema } from '@phoenix-ai/dsh-llm'
 import { assertNever, deepFreeze, HarnessError, classifyH3SavedIntent, classifyLocalMedicalIntent, localExpertAttachmentHints, type LocalExpertAttachmentHints } from '@phoenix-ai/dsh-llm'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import { isJsonValue, snapshotJsonValue } from '@phoenix-ai/dsh-session'
-import type { JsonValue, UserMessage } from '@phoenix-ai/dsh-session'
+import type { JsonValue, SessionEvent, UserMessage } from '@phoenix-ai/dsh-session'
 import type { AssembleContext, ToolProviderResult } from '@phoenix-ai/dsh-system-prompt'
 import type { CodeRuntime } from '@phoenix-ai/dsh-code-runtime'
 import type { ApprovalRisk } from '@phoenix-ai/dsh-user-approval'
@@ -1622,6 +1626,10 @@ export interface ToolRuntimeScheduler {
   finalize(exec: ToolRunContext, result: ToolExecutionResult): Promise<ToolExecutionResult>
   /** Run definition-owned content finalization, then materialize and notify without post-execute. */
   finish(exec: ToolRunContext, result: ToolExecutionResult): ToolExecutionResult
+  /** Transfer only an existing receipt-bound quality context after exact result commit. */
+  qualityInbox(exec: ToolRunContext, result: ToolExecutionResult, event: SessionEvent<'tool/result'>, message: UserMessage): QualityInboxWitness | undefined
+  /** Verify the actual once-claimed context was accepted in the exact next step. */
+  commitQuality(agent: Agent, message: UserMessage, event: SessionEvent<'user/message'>, turn: number, step: number, signal: AbortSignal): void
 }
 
 /**
@@ -2016,6 +2024,18 @@ export class ToolRuntime extends Service {
     dispatch: exec => this.dispatchScheduledExecution(exec),
     finalize: (exec, result) => this.finalizeScheduledExecution(exec, result),
     finish: (exec, result) => this.finishScheduledExecution(exec, result),
+    qualityInbox: (exec, result, event, message) => {
+      try {
+        return this.canvasReceipts.qualityInbox(exec, result, event, message, pending =>
+          this.canvasReceiptLive(pending.agent, pending.session, pending.definition, pending.turn))
+      } catch { return undefined }
+    },
+    commitQuality: (agent, message, event, turn, step, signal) => {
+      try {
+        this.canvasReceipts.commitQuality(agent, message, event, turn, step, signal, pending =>
+          this.canvasReceiptLive(pending.agent, pending.session, pending.definition, pending.turn))
+      } catch { /* Optional provenance never changes a committed ordinary message. */ }
+    },
   }
 
   /** Context deferred by a running tool body, keyed by its scheduler-owned execution. */
@@ -2045,6 +2065,7 @@ export class ToolRuntime extends Service {
   private readonly semanticMedia = new WeakMap<ScopeKey,Set<string>>()
   private readonly actualHumanText = new WeakMap<ScopeKey,string>()
   private readonly hardwareHumanClaim = new WeakSet<ScopeKey>()
+  private readonly technicalHumanClaim = new WeakSet<ScopeKey>()
 
   private imageIntent(scope: ScopeKey | undefined, text: string): boolean {
     if (scopedMediaExclusions(localDiscoveryText(text), 'image').forbidden) return false
@@ -2109,6 +2130,7 @@ export class ToolRuntime extends Service {
       if (explicitlyRequestsImageGeneration(message)) this.nativeImageFirst.add(agent)
       else if (message.source.kind === 'user') this.nativeImageFirst.delete(agent)
       this.hardwareHumanClaim.delete(agent)
+      this.technicalHumanClaim.delete(agent)
       if (message.source.kind !== 'user') {
         if (message.source.kind === 'plugin' && message.source.plugin === 'agent-loop'
           && this.lastHumanClaimTurn.get(agent) !== turn
@@ -2126,6 +2148,8 @@ export class ToolRuntime extends Service {
         .flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
       const query = localDiscoveryText(text)
       this.actualHumanText.set(agent,text)
+      if (message.content.length === 1 && message.content[0]?.type === 'text'
+        && parseNaturalTechnicalDocument(text) !== undefined) this.technicalHumanClaim.add(agent)
       if (environmentStartingTools(text).includes(HARDWARE_DETAIL_TOOL)) this.hardwareHumanClaim.add(agent)
       this.semanticMedia.delete(agent)
       this.videoContinuation.delete(agent)
@@ -2268,6 +2292,7 @@ export class ToolRuntime extends Service {
         this.nativeImageFirst.delete(agent)
         this.actualHumanText.delete(agent)
         this.hardwareHumanClaim.delete(agent)
+        this.technicalHumanClaim.delete(agent)
         this.semanticMedia.delete(agent)
         this.imageCorrection.delete(agent)
         this.localHumanText.delete(agent)
@@ -3232,7 +3257,14 @@ export class ToolRuntime extends Service {
         ? { events: agent.session.events, visibleSeqs: agent.session.surface.nodes, currentHumanText: actualHuman,
           currentTurn: humanTurn, firstLiveSeq: agent.session.firstLiveSeq,
           ...(incomingUserText === actualHuman ? { claimedBeforeSurface: true as const } : {}) } : undefined
-      const requested = localInitialCapability(human, (scope as Partial<Agent>).session?.events ?? [], revision)
+      // Only the actual current root claim may seed this admitted schema.
+      // Presentation is not a dispatch, permission, or provider selection.
+      const technical = explicit.length === 0 && this.technicalHumanClaim.has(scope)
+        && actualHuman !== undefined && humanTurn !== undefined && parseNaturalTechnicalDocument(actualHuman) !== undefined
+        && this.ctx.get('agents')?.roots().some(root => root === scope && root.status === 'running')
+        && view.visible.has('research_investigate')
+      const requested = technical ? ['research_investigate']
+        : localInitialCapability(human, (scope as Partial<Agent>).session?.events ?? [], revision)
       // An app-opening route requires the exact-name discovery capability first.
       // Legacy catalogs without it may offer existing read-only environment inspection,
       // but never promote a direct Computer mutation as a substitute.
@@ -4228,6 +4260,8 @@ export class ToolRuntime extends Service {
         if (receipt !== undefined && !finalResult.isError) {
           finalResult = this.materializeFinalResult({ ...finalResult, content: [...finalResult.content,
             { type: 'text', text: canvasReceiptGuidance(receipt) }] })
+          this.canvasReceipts.bindQuality(exec, finalResult, receipt, pending =>
+            this.canvasReceiptLive(pending.agent, pending.session, pending.definition, pending.turn))
         }
       } catch {
         this.canvasReceipts.discard(exec)
@@ -4446,14 +4480,18 @@ export class ToolRuntime extends Service {
       ...result.additionalContexts !== undefined ? { additionalContexts: result.additionalContexts } : {},
     }
     if (result.isError) {
-      return materializePresentation({ isError: true as const, error: result.error, ...presentation })
+      const detached = materializePresentation({ isError: true as const, error: result.error, ...presentation })
+      try { transferQualityReminders(result, detached) } catch { /* Optional native context custody. */ }
+      return detached
     }
     const detached = materializePresentation({
       isError: false as const,
       ...presentation,
       ...result.concludesTurn === true ? { concludesTurn: true as const } : {},
     })
-    return deepFreeze({ ...detached, value: result.value })
+    const complete = deepFreeze({ ...detached, value: result.value })
+    try { transferQualityReminders(result, complete) } catch { /* Optional native context custody. */ }
+    return complete
   }
 }
 
