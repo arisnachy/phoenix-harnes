@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ai.phoenix.mobile" android:versionCode="32" android:versionName="0.32">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ai.phoenix.mobile" android:versionCode="33" android:versionName="0.33">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>

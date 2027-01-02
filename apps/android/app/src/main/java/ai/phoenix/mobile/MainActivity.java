@@ -131,6 +131,37 @@ public final class MainActivity extends Activity {
         }
         return text.toString();
     }
+    static void appendCopyFooter(LinearLayout feed,JSONObject row,boolean mine,java.util.function.Consumer<String> copy){
+        if(row.optString("text").isEmpty()&&!row.has("figures")&&!row.has("media")&&row.optString("title").isEmpty())return;
+        android.content.Context context=feed.getContext();
+        int size=Math.round(48*context.getResources().getDisplayMetrics().density);
+        ImageButton icon=new ImageButton(context,null,android.R.attr.borderlessButtonStyle){
+            private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(Canvas canvas){
+                super.onDraw(canvas);
+                canvas.save();
+                canvas.scale(getWidth()/48f,getHeight()/48f);
+                pen.setColor(GRAY);
+                pen.setStyle(Paint.Style.STROKE);
+                pen.setStrokeWidth(2f);
+                pen.setStrokeCap(Paint.Cap.ROUND);
+                canvas.drawRoundRect(13,19,28,34,3.5f,3.5f,pen);
+                Path rear=new Path();
+                rear.moveTo(19,19);rear.lineTo(19,16.5f);
+                rear.quadTo(19,13,22.5f,13);rear.lineTo(30.5f,13);
+                rear.quadTo(34,13,34,16.5f);rear.lineTo(34,24.5f);
+                rear.quadTo(34,28,30.5f,28);rear.lineTo(28,28);
+                canvas.drawPath(rear,pen);
+                canvas.restore();
+            }
+        };
+        icon.setContentDescription(MobileLocale.text("Copiar mensaje completo"));
+        icon.setTooltipText(MobileLocale.text("Copiar"));
+        icon.setOnClickListener(v->copy.accept(messageBody(row)));
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(size,size);
+        params.gravity=mine?Gravity.END:Gravity.START;
+        feed.addView(icon,params);
+    }
     private void copyPublic(String value){
         if(value.isEmpty()){feedback("Sin texto para copiar");return;}
         if(value.length()<=300000)try{
@@ -962,15 +993,7 @@ public final class MainActivity extends Activity {
                 TextView author=label(delivery ? row.optString("title") : mine ? ("android".equals(row.optString("origin"))?MobileLocale.text("Tú · Android"):"host".equals(row.optString("origin"))?MobileLocale.text("Tú · Host"):MobileLocale.text("Tú")) : "PHOENIX",delivery ? 18 : 12,mine ? GRAY : FIRE,true);
                 author.setGravity(mine?Gravity.END:Gravity.START);
                 author.setPadding(dp(4),dp(14),dp(4),dp(4));
-                LinearLayout byline=new LinearLayout(this);
-                byline.setGravity(Gravity.CENTER_VERTICAL);
-                byline.addView(author,new LinearLayout.LayoutParams(0,-2,1));
-                TextView copy=label(MobileLocale.text("Copiar"),12,FIRE,true);
-                copy.setPadding(dp(12),dp(14),dp(6),dp(8));
-                copy.setContentDescription(MobileLocale.text("Copiar mensaje completo"));
-                copy.setOnClickListener(v->copyPublic(messageBody(row)));
-                byline.addView(copy);
-                feed.addView(byline,new LinearLayout.LayoutParams(-1,-2));
+                feed.addView(author,new LinearLayout.LayoutParams(-1,-2));
                 if(!mine)completedProgress(row.optJSONObject("publicProgress"));
                 String messageText=row.optString("text");
                 if(!messageText.isEmpty()){
@@ -994,6 +1017,7 @@ public final class MainActivity extends Activity {
                 if (delivery && figures != null) {
                     for (int k=0; k<figures.length(); k++) figure(figures.optJSONObject(k));
                 }
+                appendCopyFooter(feed,row,mine,this::copyPublic);
                 renderedRows.add(row.toString());
                 rowEnds.add(feed.getChildCount());
             }
