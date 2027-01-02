@@ -24,7 +24,7 @@ function provider(items: unknown[], calls: string[], fallback?: FreeSearchFetche
   } })
 }
 
-test('Contextual exact alias lookup uses Wikidata before generic HTML and no private context leaves the host', async () => {
+void test('Contextual exact alias lookup uses Wikidata before generic HTML and no private context leaves the host', async () => {
   const calls: string[] = []
   const p = provider(rd, calls)
   const result = await p.search({ query: q, maxResults: 5 })
@@ -43,7 +43,7 @@ test('Contextual exact alias lookup uses Wikidata before generic HTML and no pri
   assert.equal(calls.length, 1)
 })
 
-test('A different acronym resolves using literal context; no hardcoded country or blind ranking', async () => {
+void test('A different acronym resolves using literal context; no hardcoded country or blind ranking', async () => {
   const calls: string[] = []
   const p = provider([entity('Q12', 'Alpha', 'concepto de física', 'ABC'),
     entity('Q13', 'Beta', 'concepto de informática', 'ABC')], calls)
@@ -51,7 +51,7 @@ test('A different acronym resolves using literal context; no hardcoded country o
   assert.deepEqual(result.sources.map(source => source.url), ['https://www.wikidata.org/wiki/Q13'])
 })
 
-test('Multiple context matches remain explicitly ambiguous even when result cap hides one', async () => {
+void test('Multiple context matches remain explicitly ambiguous even when result cap hides one', async () => {
   const calls: string[] = []
   const p = provider([entity('Q21', 'Alpha', 'país europeo', 'AA'), entity('Q22', 'Alfa', 'país asiático', 'AA')], calls)
   const result = await p.search({ query: 'significado de AA en geografia', maxResults: 1 })
@@ -61,7 +61,7 @@ test('Multiple context matches remain explicitly ambiguous even when result cap 
   assert.match(result.content ?? '', /ambigu/i)
 })
 
-test('Unrelated description, prefix alias and malformed ID never provide coverage', async () => {
+void test('Unrelated description, prefix alias and malformed ID never provide coverage', async () => {
   const calls: string[] = []
   const p = provider([rd[1], rd[3], entity('https://evil.test/', 'Alpha', 'país', 'RD'),
     { ...entity('Q1', 'Bogus', 'país', 'RD'), match: { type: 'alias', language: 'es', text: 'RDC' } }], calls)
@@ -71,7 +71,7 @@ test('Unrelated description, prefix alias and malformed ID never provide coverag
   assert.equal(calls.filter(url => url.includes('wikidata.org')).length, 1)
 })
 
-test('No generic/default search, unconstrained acronym, explicit operator, DOI or exact SKU enters entity API', async () => {
+void test('No generic/default search, unconstrained acronym, explicit operator, DOI or exact SKU enters entity API', async () => {
   for (const query of ['weather forecast', 'significado de RD', 'significado de RD en geografia site:example.org',
     'HMA81GR7CJR8N-XN datasheet', '10.1016/j.example.2024.001 citation']) {
     const calls: string[] = []
@@ -82,7 +82,7 @@ test('No generic/default search, unconstrained acronym, explicit operator, DOI o
   }
 })
 
-test('API rate limiting uses existing cooldown and generic route; never retries challenged Wikidata', async () => {
+void test('API rate limiting uses existing cooldown and generic route; never retries challenged Wikidata', async () => {
   const calls: string[] = []
   const p = new FreeSearchProvider({ engines: ['bing', 'wikidata'], fetcher: async (url) => {
     calls.push(url)
@@ -94,7 +94,7 @@ test('API rate limiting uses existing cooldown and generic route; never retries 
   assert.ok(calls.some(url => url.includes('bing.com')))
 })
 
-test('Parent abort stops entity transport, no fallback', async () => {
+void test('Parent abort stops entity transport, no fallback', async () => {
   const calls: string[] = []
   const controller = new AbortController()
   const p = new FreeSearchProvider({ engines: ['bing', 'wikidata'], fetcher: async (url) => {
@@ -106,7 +106,7 @@ test('Parent abort stops entity transport, no fallback', async () => {
   assert.equal(calls.length, 1)
   assert.ok(calls[0]?.includes('wikidata.org'))
 })
-test('Actual web service preserves scoped alias lead and a non-factual ambiguity notice', async () => {
+void test('Actual web service preserves scoped alias lead and a non-factual ambiguity notice', async () => {
   const ctx = new Context()
   await ctx.plugin(WebRuntime, { searchProvider: 'free-html' })
   const calls: string[] = []
@@ -121,7 +121,7 @@ test('Actual web service preserves scoped alias lead and a non-factual ambiguity
   assert.equal(calls.length, 1)
 })
 
-test('Trailing English definition intent sends exact language and matches literal context', async () => {
+void test('Trailing English definition intent sends exact language and matches literal context', async () => {
   const calls: string[] = []
   const p = provider([{ ...entity('Q12', 'Alpha', 'computer science', 'ABC'),
     match: { type: 'alias', text: 'ABC', language: 'en' } }], calls)
@@ -130,13 +130,13 @@ test('Trailing English definition intent sends exact language and matches litera
   assert.equal(new URL(calls[0]!).searchParams.get('language'), 'en')
 })
 
-test('Extra substantive context is not dropped and missing qualifier never selects an alias', async () => {
+void test('Extra substantive context is not dropped and missing qualifier never selects an alias', async () => {
   const calls: string[] = []
   const p = provider([entity('Q12', 'Alpha', 'país europeo', 'AA')], calls)
   const result = await p.search({ query: 'significado de AA en geografia europeo asiatico' })
   assert.equal(result.sources.length, 0)
 })
-test('Exclusions and additional clauses retain the whole original query without alias narrowing', async () => {
+void test('Exclusions and additional clauses retain the whole original query without alias narrowing', async () => {
   for (const query of ['significado de RD en geografia; no pais', 'significado de RD en geografia? no pais',
     'significado de RD en geografia sin paises', 'what does RD mean in geography except countries',
     'significado de RD en geografia, pero no en paises', 'significado de RD en geografia -pais',
@@ -155,7 +155,7 @@ test('Exclusions and additional clauses retain the whole original query without 
   }
 })
 
-test('Ordinary question punctuation and an acronym spelled NO do not require generic fallback', async () => {
+void test('Ordinary question punctuation and an acronym spelled NO do not require generic fallback', async () => {
   const calls: string[] = []
   const p = provider([...rd, entity('Q42', 'Óxido nítrico', 'compuesto de química', 'NO')], calls)
   const a = await p.search({ query: 'Por favor, ¿qué significa RD en geografía?' })
@@ -165,7 +165,7 @@ test('Ordinary question punctuation and an acronym spelled NO do not require gen
   assert.equal(calls.length, 2)
 })
 
-test('Live API may match an English alias while displaying Spanish label and description', async () => {
+void test('Live API may match an English alias while displaying Spanish label and description', async () => {
   const calls: string[] = []
   const live = { ...rd[0], match: { type: 'alias', language: 'en', text: 'RD' }, aliases: ['RD'],
     display: { label: { language: 'es', value: 'República Dominicana' },
@@ -183,7 +183,7 @@ test('Live API may match an English alias while displaying Spanish label and des
   assert.equal(calls.length, 1)
 })
 
-test('Cross-language alias needs literal corroboration and actual contextual description, not inferred language', async () => {
+void test('Cross-language alias needs literal corroboration and actual contextual description, not inferred language', async () => {
   const calls: string[] = []
   const valid = { ...entity('Q11', 'Alpha', 'país de Europa', 'AA'), match: { type: 'alias', language: 'en', text: 'AA' } }
   const p = provider([valid,

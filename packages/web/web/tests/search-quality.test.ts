@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { preciseSearchAnchors, hasSearchLeadQuality, selectSearchLeads, gatherSearchQueries, prioritizeSearchLeads, missingSearchAnchors, searchQueryVariants } from '../src/search-quality.ts'
+import { awaitSearchWork, preciseSearchAnchors, hasSearchLeadQuality, selectSearchLeads, gatherSearchQueries, prioritizeSearchLeads, missingSearchAnchors, searchQueryVariants } from '../src/search-quality.ts'
 
 const lead = (title: string, url = 'https://example.test/source') => ({ title, url })
 
-test('generic search sources must actually match topic; no special topic list', () => {
+void test('generic search sources must actually match topic; no special topic list', () => {
   assert.equal(hasSearchLeadQuality('mejores métodos cultivo orquídeas', [lead('Noticias de política')]), false)
   assert.equal(hasSearchLeadQuality('mejores métodos cultivo orquídeas', [lead('Métodos de cultivo de orquídeas')]), true)
   assert.equal(hasSearchLeadQuality('farmers market', [lead('Local farmers market opening times')]), true)
 })
 
-test('literal model and version identifiers survive query parsing and sibling exclusion', () => {
+void test('literal model and version identifiers survive query parsing and sibling exclusion', () => {
   assert.deepEqual(preciseSearchAnchors('ficha técnica para ABC-123-X revisión v2.1'), ['ABC-123-X', 'v2.1'])
   assert.equal(hasSearchLeadQuality('ABC-123-X manual', [lead('ABC-123-Y manual')]), false)
   assert.equal(hasSearchLeadQuality('ABC-123-X manual', [lead('ABC-123-XP manual')]), false)
@@ -23,7 +23,7 @@ test('literal model and version identifiers survive query parsing and sibling ex
   assert.deepEqual(selectSearchLeads('ABC-123-X manual', [lead('ABC-123-Y'), lead('ABC-123-X')]), [lead('ABC-123-X')])
 })
 
-test('explicit quoted phrase is preserved and distinct from a sibling', () => {
+void test('explicit quoted phrase is preserved and distinct from a sibling', () => {
   assert.deepEqual(preciseSearchAnchors('buscar "Orion Studio 5" manual'), ['Orion Studio 5'])
   assert.equal(hasSearchLeadQuality('buscar "Orion Studio 5" manual', [lead('Orion Studio 50 manual')]), false)
   assert.equal(hasSearchLeadQuality('buscar "Orion Studio 5" manual', [lead('Orion Studio 5 user guide')]), true)
@@ -33,7 +33,7 @@ test('explicit quoted phrase is preserved and distinct from a sibling', () => {
   assert.equal(hasSearchLeadQuality('ab123456 manual', [lead('ab123457 manual')]), false)
 })
 
-test('query batch retains successful sibling and input order on recoverable failure', async () => {
+void test('query batch retains successful sibling and input order on recoverable failure', async () => {
   const result = await gatherSearchQueries(['slow', 'failure', 'fast'], async (query) => {
     if (query === 'failure') throw new Error('fixture provider timeout')
     if (query === 'slow') await new Promise(resolve => setTimeout(resolve, 4))
@@ -43,12 +43,12 @@ test('query batch retains successful sibling and input order on recoverable fail
   assert.deepEqual(result.failedIndices, [1])
 })
 
-test('all query failures reject instead of looking like successful zero results', async () => {
+void test('all query failures reject instead of looking like successful zero results', async () => {
   const err = new Error('fixture provider unavailable')
   await assert.rejects(gatherSearchQueries(['a', 'b'], async () => { throw err }, new AbortController().signal), err)
 })
 
-test('parent cancel wins even when a transport never returns', async () => {
+void test('parent cancel wins even when a transport never returns', async () => {
   const controller = new AbortController()
   const stop = new Error('fixture cancelled')
   const result = gatherSearchQueries(['fast', 'stuck'], async query =>
@@ -57,7 +57,7 @@ test('parent cancel wins even when a transport never returns', async () => {
   await assert.rejects(result, stop)
 })
 
-test('local search deadline retains already settled leads and aborts only outstanding work', async () => {
+void test('local search deadline retains already settled leads and aborts only outstanding work', async () => {
   let peerSignal: AbortSignal | undefined
   const result = await gatherSearchQueries(['fast', 'stuck'], async (query, signal) => {
     if (query === 'fast') return 'ready'
@@ -68,7 +68,7 @@ test('local search deadline retains already settled leads and aborts only outsta
   assert.deepEqual(result.failedIndices, [1])
   assert.equal(peerSignal?.aborted, true)
 })
-test('multi-entity route quality requires complete metadata coverage across independent leads', () => {
+void test('multi-entity route quality requires complete metadata coverage across independent leads', () => {
   const query = 'compare ABC-123-X and DEF-456-Z at 3200'
   const first = lead('ABC-123-X manual', 'https://one.test/spec')
   const second = lead('DEF-456-Z specification', 'https://two.test/spec')
@@ -82,7 +82,7 @@ test('multi-entity route quality requires complete metadata coverage across inde
     lead('ABC-123-X v2.1 specification'), lead('DEF-456-Z v2.1 specification'),
   ]), true)
 })
-test('bounded lead selection prioritizes uncovered identities rather than duplicate hits', () => {
+void test('bounded lead selection prioritizes uncovered identities rather than duplicate hits', () => {
   const query = 'ABC-123-X and DEF-456-Z'
   const first = lead('ABC-123-X manual', 'https://one.test/spec')
   const duplicate = lead('ABC-123-X more results', 'https://one.test/extra')
@@ -91,7 +91,7 @@ test('bounded lead selection prioritizes uncovered identities rather than duplic
   assert.deepEqual(missingSearchAnchors(query, [first]), ['DEF-456-Z'])
   assert.deepEqual(missingSearchAnchors(query, [first, second]), [])
 })
-test('separated named model and standard numbers remain exact without converting measurements or years to IDs', () => {
+void test('separated named model and standard numbers remain exact without converting measurements or years to IDs', () => {
   assert.deepEqual(preciseSearchAnchors('RTX 3060 vs RTX 4060'), ['RTX 3060', 'RTX 4060'])
   assert.deepEqual(preciseSearchAnchors('ISO 9001:2015 requirements'), ['ISO 9001:2015'])
   assert.deepEqual(preciseSearchAnchors('news in 2026; NASA 2026; RAM 3200 MHz; 3200'), [])
@@ -104,7 +104,7 @@ test('separated named model and standard numbers remain exact without converting
   assert.equal(hasSearchLeadQuality('Qwen4.1 guide', [lead('Qwen4.1.1 guide')]), false)
   assert.equal(hasSearchLeadQuality('Qwen4.1 guide', [lead('Qwen4.1 guide')]), true)
 })
-test('explicit short-code definition lookup requires code and definition context in source metadata', () => {
+void test('explicit short-code definition lookup requires code and definition context in source metadata', () => {
   const query = 'significado de RD'
   const login = lead('WhatsApp Web login', 'https://social.test/rd/login')
   const photo = lead('Stock photo and gallery', 'https://photos.test/rd')
@@ -118,7 +118,7 @@ test('explicit short-code definition lookup requires code and definition context
   assert.equal(hasSearchLeadQuality('"RD" abbreviation meaning', [actualDefinition]), true)
   assert.deepEqual(preciseSearchAnchors('significado de casa'), [])
 })
-test('an explicit short-code context is retained rather than guessing a country or industry', () => {
+void test('an explicit short-code context is retained rather than guessing a country or industry', () => {
   const query = 'what does RD mean in healthcare'
   const finance = lead('RD abbreviation meaning in finance')
   const healthcare = lead('RD stands for a healthcare abbreviation')
@@ -126,14 +126,14 @@ test('an explicit short-code context is retained rather than guessing a country 
   assert.deepEqual(selectSearchLeads('significado de RD', [finance, healthcare]), [finance, healthcare])
   assert.equal(hasSearchLeadQuality('what does API mean in login', [lead('API stands for an interface used for login requests')]), true)
 })
-test('citation identifiers retain exact DOI suffix rather than sharing a numeric family prefix', () => {
+void test('citation identifiers retain exact DOI suffix rather than sharing a numeric family prefix', () => {
   const query = 'find DOI 10.1000/abc-123'
   assert.deepEqual(preciseSearchAnchors(query), ['10.1000/abc-123'])
   assert.equal(hasSearchLeadQuality(query, [lead('DOI 10.1000/abc-124')]), false)
   assert.equal(hasSearchLeadQuality(query, [lead('DOI 10.1000/abc-123/supplement')]), false)
   assert.equal(hasSearchLeadQuality(query, [lead('Study citation 10.1000/abc-123')]), true)
 })
-test('lowercase named references are precise, ordinary labeled quantities and years are not', () => {
+void test('lowercase named references are precise, ordinary labeled quantities and years are not', () => {
   assert.deepEqual(preciseSearchAnchors('rtx 3060 vs rtx 4060'), ['rtx 3060', 'rtx 4060'])
   assert.deepEqual(preciseSearchAnchors('qwen 4.1 manual'), ['qwen 4.1'])
   assert.deepEqual(preciseSearchAnchors('iso 9001 revision'), ['iso 9001'])
@@ -142,7 +142,7 @@ test('lowercase named references are precise, ordinary labeled quantities and ye
   assert.equal(hasSearchLeadQuality('qwen 4.1 manual', [lead('Qwen 4.1.1 manual')]), false)
 })
 
-test('short-code natural expansion is discoverable without requiring a magic definition word', () => {
+void test('short-code natural expansion is discoverable without requiring a magic definition word', () => {
   assert.equal(hasSearchLeadQuality('significado de RD en geografia', [
     lead('RD es Republica Dominicana en geografia'),
   ]), true)
@@ -153,14 +153,14 @@ test('short-code natural expansion is discoverable without requiring a magic def
     lead('RD refers to a roadway in transport'),
   ]), false)
 })
-test('explicit site and document operators prevent unconstrained reformulation', () => {
+void test('explicit site and document operators prevent unconstrained reformulation', () => {
   assert.deepEqual(searchQueryVariants('ABC-123-X datasheet site:manufacturer.test'), [])
   assert.deepEqual(searchQueryVariants('ABC-123-X manual filetype:pdf'), [])
   assert.deepEqual(searchQueryVariants('RD significado -site:social.test'), [])
   assert.ok(searchQueryVariants('ABC-123-X datasheet').some(query => query.includes('"ABC-123-X"')))
 })
 
-test('explicit site/filetype discovery constraints reject unrelated hosts and wrong URL suffixes', () => {
+void test('explicit site/filetype discovery constraints reject unrelated hosts and wrong URL suffixes', () => {
   const query = 'Orion-II datasheet site:vendor.example filetype:pdf'
   const wrongHost = lead('Orion II datasheet', 'https://unrelated.example/orion-ii.pdf')
   const deceptiveHost = lead('Orion II datasheet', 'https://vendor.example.bad/orion-ii.pdf')
@@ -174,7 +174,7 @@ test('explicit site/filetype discovery constraints reject unrelated hosts and wr
   assert.deepEqual(selectSearchLeads('Orion-II datasheet -site:vendor.example', [right, wrongHost]), [wrongHost])
   assert.equal(hasSearchLeadQuality('Orion-II datasheet after:2026-01-01', [right]), false)
 })
-test('short contiguous model generation and compound hardware identity reject plausible siblings', () => {
+void test('short contiguous model generation and compound hardware identity reject plausible siblings', () => {
   const model = 'Qwen4 Max technical documentation'
   assert.equal(hasSearchLeadQuality(model, [lead('Qwen3 Max technical documentation')]), false)
   assert.equal(hasSearchLeadQuality(model, [lead('Qwen4 Max technical documentation')]), true)
@@ -183,4 +183,24 @@ test('short contiguous model generation and compound hardware identity reject pl
   assert.deepEqual(selectSearchLeads(hardware, [lead('HP Z4 G5 manual')]), [])
   assert.equal(hasSearchLeadQuality(hardware, [lead('HP Z4 G4 manual')]), true)
   assert.deepEqual(preciseSearchAnchors('area m2, speed 10 MHz, 3200'), [])
+})
+
+void test('non-Error provider rejection is an Error retaining the original cause', async () => {
+  const reason = { code: 'FIXTURE_UNKNOWN', marker: 'public synthetic value' }
+  await assert.rejects(awaitSearchWork(new AbortController().signal, async () => { throw reason }),
+    error => error instanceof Error && error.cause === reason)
+})
+
+void test('non-Error parent cancellation remains a rejection with original cause, never partial success', async () => {
+  const controller = new AbortController()
+  const reason = 'fixture cancelled by parent'
+  const pending = gatherSearchQueries(['a', 'b'], async () => new Promise<string>(() => {}), controller.signal)
+  controller.abort(reason)
+  await assert.rejects(pending, error => error instanceof Error && error.cause === reason)
+})
+
+void test('all failed query routes preserve non-Error rejection cause instead of reporting empty success', async () => {
+  const reason = 'synthetic upstream unavailable'
+  await assert.rejects(gatherSearchQueries(['a'], async () => { throw reason }, new AbortController().signal),
+    error => error instanceof Error && error.cause === reason)
 })

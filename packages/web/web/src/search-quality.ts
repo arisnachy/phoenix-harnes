@@ -339,7 +339,7 @@ export function preciseSearchAnchors(query: string): string[] {
       if (/^\d$/u.test(number) && (match[1] as string) === prefix) return false
       if (/^(?:19|20)\d{2}$/u.test(number) || number === '0' || number === '1') return false
       // A naked measurement following a label is not a product/standard ID.
-      const after = remaining.slice((match.index ?? 0) + match[0].length)
+      const after = remaining.slice(match.index + match[0].length)
       return !/^\s*(?:[kMGT]?Hz|[kMGT]?B|[kMGT]?bps|[kMGT]?W|[kMGT]?V|kg|mg|mm|cm|km|mAh|ms|rpm|fps|°[CF]|%)(?![\p{L}\p{N}])/iu.test(after)
     })
     .map(match => match[0])
@@ -526,6 +526,22 @@ export function hasSearchLeadQuality(query: string, sources: readonly WebSearchS
     && missingSearchAnchors(query, sources).length === 0
 }
 
+class SearchRejectionError extends Error {}
+
+/** Preserve typed provider errors and parent cancellation identity, wrapping only non-Error reasons. */
+function rejectionError(reason: unknown, message = 'Search transport rejected a non-Error value.'): Error {
+  return reason instanceof Error ? reason : new SearchRejectionError(message, { cause: reason })
+}
+
+/**
+ * Recover only our own normalized unknown rejection for existing bounded diagnostics.
+ * @param error - Received failure.
+ * @returns Original reason without interpreting an unrelated Error.cause.
+ */
+export function originalSearchRejection(error: unknown): unknown {
+  return error instanceof SearchRejectionError ? error.cause : error
+}
+
 /**
  * Await one search transport while observing late failures after cancellation.
  * @param signal - Governing caller or local deadline.
@@ -537,7 +553,7 @@ export function awaitSearchWork<T>(signal: AbortSignal, work: () => Promise<T>):
   return new Promise<T>((resolve, reject) => {
     const abort = () => {
       signal.removeEventListener('abort', abort)
-      reject(signal.reason)
+      reject(rejectionError(signal.reason, 'Search cancelled.'))
     }
     signal.addEventListener('abort', abort, { once: true })
     if (signal.aborted) { abort(); return }
@@ -549,7 +565,7 @@ export function awaitSearchWork<T>(signal: AbortSignal, work: () => Promise<T>):
       resolve(value)
     }, (error: unknown) => {
       signal.removeEventListener('abort', abort)
-      reject(error)
+      reject(rejectionError(error))
     })
   })
 }
@@ -584,7 +600,7 @@ export async function gatherSearchQueries<T>(
       if (timer !== undefined) clearTimeout(timer)
       signal.removeEventListener('abort', abort)
     }
-    const abort = () => { close(); reject(signal.reason) }
+    const abort = () => { close(); reject(rejectionError(signal.reason, 'Search cancelled.')) }
     const finish = () => {
       if (finished) return
       close()
@@ -608,7 +624,7 @@ export async function gatherSearchQueries<T>(
         workSignal.throwIfAborted()
         return search(query, workSignal)
       }).then((value) => { store(index, { status: 'fulfilled', value }) },
-        (reason: unknown) => { store(index, { status: 'rejected', reason }) })
+        (reason: unknown) => { store(index, { status: 'rejected', reason: rejectionError(reason) }) })
     })
   })
   signal.throwIfAborted()

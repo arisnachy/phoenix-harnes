@@ -6,7 +6,8 @@
 import { createHash } from 'node:crypto'
 import { buildExpertResearchContract, type ExpertResearchContract } from './expert-research.ts'
 import type { Context } from '@phoenix-ai/cordis'
-import { filterSearchConstraints, queryWithoutSearchOperators, searchConstraintNotice } from '@phoenix-ai/dsh-web'
+import { awaitSearchWork, filterSearchConstraints, originalSearchRejection,
+  queryWithoutSearchOperators, searchConstraintNotice } from '@phoenix-ai/dsh-web'
 import type { ResearchOutcome, ResearchPlan } from './research.ts'
 import { assessResearchRelevance, hasResearchReadContext, isBlockedResearchBody, normalizeResearchText,
   readableResearchExcerpt, researchFocus } from './research-relevance.ts'
@@ -84,7 +85,8 @@ export interface InvestigationReport {
 
 function safeDetail(error: unknown): string {
   try {
-    const value = error instanceof Error ? error.message : String(error)
+    const original = originalSearchRejection(error)
+    const value = original instanceof Error ? original.message : String(original)
     return value.replace(/[\r\n\t]/gu, ' ').slice(0, 180)
   } catch {
     // A provider may reject with a value that cannot be converted to text.
@@ -147,28 +149,6 @@ function hasReadableSubject(question: string, url: string, excerpt: string): boo
 }
 
 /**
- * Bound the wait even when a transport ignores the signal it receives. Keep
- * its rejection observed after abort, and remove listeners after each wait.
- */
-async function waitForResearchWork<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
-  signal.throwIfAborted()
-  return new Promise<T>((resolve, reject) => {
-    const stopWaiting = () => { reject(signal.reason) }
-    signal.addEventListener('abort', stopWaiting, { once: true })
-    void Promise.resolve().then(() => {
-      signal.throwIfAborted()
-      return work()
-    }).then((result) => {
-      signal.removeEventListener('abort', stopWaiting)
-      resolve(result)
-    }, (error: unknown) => {
-      signal.removeEventListener('abort', stopWaiting)
-      reject(error)
-    })
-  })
-}
-
-/**
  * Read a ranked lead through the safe existing HTTP(S) fetch provider.
  * @param ctx - PHOENIX web service preserving robots, SSRF and cancellation policy.
  * @param question - Original user objective for body relevance checks.
@@ -181,7 +161,7 @@ async function readLead(
   source: InvestigationDocument, signal: AbortSignal,
 ): Promise<InspectedDocument | undefined> {
   try {
-    const result = await waitForResearchWork(signal, () => ctx.web.fetch({ url: source.url }, signal))
+    const result = await awaitSearchWork(signal, () => ctx.web.fetch({ url: source.url }, signal))
     signal.throwIfAborted()
     const accessedAt = new Date().toISOString()
     if (result.statusCode === 403 || result.statusCode === 429 || result.statusCode === 503) {
@@ -246,6 +226,8 @@ export async function investigateResearch(
   // Preserve partial evidence instead of letting the outer 65-second tool
   // timeout discard an otherwise successful investigation.
   const budgetSignal = AbortSignal.any([signal, AbortSignal.timeout(depth === 'expert' ? 108_000 : depth === 'deep' ? 55_000 : 35_000)])
+  // Read the live signal after each await; a previous false observation is not stable.
+  const isBudgetAborted = (): boolean => budgetSignal.aborted
   let budgetExhausted = false
   const initial = plan(input.question, input.domain, 0)
   const maxBatches = Math.min(initial.totalBatches, depth === 'expert' ? 8 : depth === 'deep' ? 3 : 2)
@@ -315,15 +297,15 @@ export async function investigateResearch(
   // budget on a blocked SERP or six pages from the same host.
   for (let batch = 0; batch < maxBatches; batch++) {
     signal.throwIfAborted()
-    if (budgetSignal.aborted) { budgetExhausted = true; break }
+    if (isBudgetAborted()) { budgetExhausted = true; break }
     const queryPlan = batch === 0 ? initial : plan(input.question, input.domain, batch)
     let outcome: ResearchOutcome
     try {
-      outcome = await waitForResearchWork(budgetSignal, () => search(ctx, queryPlan, 8, budgetSignal))
+      outcome = await awaitSearchWork(budgetSignal, () => search(ctx, queryPlan, 8, budgetSignal))
       budgetSignal.throwIfAborted()
     } catch (error) {
       signal.throwIfAborted()
-      if (budgetSignal.aborted) { budgetExhausted = true; break }
+      if (isBudgetAborted()) { budgetExhausted = true; break }
       throw error
     }
     outcomes.push(outcome)
@@ -358,7 +340,7 @@ export async function investigateResearch(
       // still aborts the report before any results are returned.
       const checked = await Promise.all(group.map(lead => readLead(ctx, input.question, lead, budgetSignal)))
       signal.throwIfAborted()
-      budgetExhausted = budgetSignal.aborted
+      budgetExhausted = isBudgetAborted()
       for (const doc of checked) {
         if (doc === undefined) continue
         readsThisBatch++

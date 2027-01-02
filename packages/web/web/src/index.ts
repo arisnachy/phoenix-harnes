@@ -24,7 +24,7 @@ import { awaitSearchWork, constrainSearchResult, hasSearchLeadQuality, missingSe
 export { awaitSearchWork, constrainSearchResult, definitionSearchCode, definitionSearchContext, definitionContextMatches,
   filterSearchConstraints,
   gatherSearchQueries, hasExplicitSearchOperators,
-  hasSearchLeadQuality, missingSearchAnchors, preciseSearchAnchors,
+  hasSearchLeadQuality, missingSearchAnchors, originalSearchRejection, preciseSearchAnchors,
   prioritizeSearchLeads, queryWithoutSearchOperators, requiresLiteralDefinitionQuery,
   searchConstraintNotice, searchConstraintsUnconfirmed,
   searchQueryVariants, selectSearchLeads, technicalReferenceIntent } from './search-quality.ts'
@@ -163,6 +163,7 @@ export class WebRuntime extends Service {
     const workSignal = signal === undefined ? local.signal : AbortSignal.any([signal, local.signal])
     const timeoutError = new WebError('search collection budget exhausted', 'WEB_PROVIDER_TIMEOUT')
     const timer = setTimeout(() => { local.abort(timeoutError) }, budgetMs)
+    const localBudgetAborted = (): boolean => local.signal.aborted
     try {
       let lastRecoverable: unknown
       let weakResult: WebSearchResult | undefined
@@ -172,7 +173,7 @@ export class WebRuntime extends Service {
       for (const provider of providers) {
         if (signal?.aborted === true) throw signal.reason ?? new WebError('web search was aborted', 'WEB_SEARCH_ABORTED')
         const remaining = Math.floor(end - performance.now())
-        if (remaining <= 0 || local.signal.aborted) { lastRecoverable = timeoutError; break }
+        if (remaining <= 0 || localBudgetAborted()) { lastRecoverable = timeoutError; break }
         try {
           // Give cooperative providers a small margin to return their own partial
           // discovery before the enclosing service aborts an outstanding transport.
@@ -200,7 +201,7 @@ export class WebRuntime extends Service {
           if (weakResult === undefined || (weakResult.sources.length === 0 && result.sources.length > 0)) weakResult = result
         } catch (error) {
           signal?.throwIfAborted()
-          if (local.signal.aborted) { lastRecoverable = timeoutError; break }
+          if (localBudgetAborted()) { lastRecoverable = timeoutError; break }
           if (!isRecoverableSearchError(error)) throw error
           lastRecoverable = error
         }

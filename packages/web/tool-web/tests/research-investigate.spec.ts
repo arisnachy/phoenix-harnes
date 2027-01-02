@@ -105,10 +105,11 @@ describe('end-to-end autonomous investigation contract', () => {
       expect(report).toMatchObject({
         budgetExhausted: true, readRelevantCount: 1, independentReadCount: 1, evidenceStatus: 'retrieved_unverified',
         sources: [
-          { url: nasaLead.url, status: 'read_relevant', excerpt: expect.stringContaining('Artemis II') },
+          { url: nasaLead.url, status: 'read_relevant' },
           { url: slow.url, status: 'not_checked' },
         ],
       })
+      expect(report.sources[0]?.excerpt).toContain('Artemis II')
     } finally {
       clearTimeout(expire)
       timeout.mockRestore()
@@ -350,11 +351,13 @@ describe('investigation evidence boundaries', () => {
     expect(report).toMatchObject({ depth: 'expert', readRelevantCount: 1, failedQueries: ['fixture query not available'] })
     expect(report.sources).toEqual(expect.arrayContaining([
       expect.objectContaining({ url: good, title: 'report.example', publishedAt: '2026-04-01',
-        status: 'read_relevant', detail: expect.stringContaining('truncated') }),
+        status: 'read_relevant' }),
       expect.objectContaining({ url: missing, status: 'unavailable', httpStatus: 404 }),
-      expect.objectContaining({ url: short, status: 'unavailable', detail: expect.stringContaining('too short') }),
+      expect.objectContaining({ url: short, status: 'unavailable' }),
       expect.objectContaining({ url: offline, status: 'unavailable', detail: 'Transport unavailable' }),
     ]))
+    expect(report.sources.find(source => source.url === good)?.detail).toContain('truncated')
+    expect(report.sources.find(source => source.url === short)?.detail).toContain('too short')
     expect(fetch.mock.calls.map(([source]) => source.url).sort()).toEqual([good, missing, short, offline].sort())
   })
 

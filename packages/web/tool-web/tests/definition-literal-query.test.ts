@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { planResearch } from '../src/research.ts'
 
-test('Definition research plans preserve exclusions, alternatives and other clauses verbatim', () => {
+void test('Definition research plans preserve exclusions, alternatives and other clauses verbatim', () => {
   for (const query of ['significado de RD en geografia; no pais', 'significado de RD en geografia? no pais',
     'significado de RD en geografia sin paises', 'what does RD mean in geography except countries',
     'significado de RD en geografia, pero no en paises', 'significado de RD en geografia -pais',

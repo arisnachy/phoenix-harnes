@@ -223,7 +223,8 @@ export class FreeSearchProvider implements WebSearchProvider {
       }
       return { status: response.status, text: await boundedEngineText(response, combined) }
     } catch (error) {
-      if (signal?.aborted === true) throw signal.reason ?? error ?? new WebError('web search was aborted', 'WEB_SEARCH_ABORTED')
+      if (signal?.aborted === true) throw signal.reason
+        ?? new WebError('web search was aborted', 'WEB_SEARCH_ABORTED', { cause: error })
       return { status: 599, text: '' }
     } finally {
       clearTimeout(timer)
@@ -282,7 +283,7 @@ function reportedWikidataLanguage(display: unknown, key: 'label' | 'description'
 /** Strict public entity metadata; generate citations from validated Q IDs only. */
 function parseWikidata(raw: unknown, code: string, query: string, language: string): SearchHit[] {
   if (typeof raw !== 'object' || raw === null || !('search' in raw) || !Array.isArray(raw.search)) return []
-  const matches: SearchHit[] = []
+  const matches: (SearchHit & { readonly snippet: string })[] = []
   const seen = new Set<string>()
   const exact = (value: unknown): boolean => typeof value === 'string' && value.toLowerCase() === code.toLowerCase()
   const safeText = (value: unknown, limit: number): value is string => typeof value === 'string'
@@ -302,7 +303,7 @@ function parseWikidata(raw: unknown, code: string, query: string, language: stri
     const matchType = match.type === 'alias' || match.type === 'label' ? match.type : undefined
     const literal = matchType === 'alias' && Array.isArray(row.aliases) && row.aliases.slice(0, 16).some(exact)
       || matchType === 'label' && exact(row.label)
-    if (!literal || matchType === undefined || !definitionContextMatches(query, row.description)) continue
+    if (!literal || !definitionContextMatches(query, row.description)) continue
     const provenance = ' [Wikidata ' + matchType + ' language: ' + match.language.toLowerCase()
       + '; requested display: ' + language + '; label language: ' + reportedWikidataLanguage(row.display, 'label', row.label)
       + '; description language: ' + reportedWikidataLanguage(row.display, 'description', row.description) + '.]'
