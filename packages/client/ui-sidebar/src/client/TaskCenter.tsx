@@ -360,7 +360,8 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
     return active(left) - active(right) || Date.parse(left.nextRunAt) - Date.parse(right.nextRunAt)
   })
   const missions = companion ? tasks.filter(isMission) : tasks
-  const activeCount = missions.filter(task => isActive(task) && (!companion || task.nextExperiment?.state !== 'blocked')).length
+  const activeCount = missions.filter(task => isActive(task) && (!companion
+    || (task.discovery ? task.nextExperiment?.state === 'pending' : task.nextExperiment?.state !== 'blocked'))).length
   const ledgerConfirmed = !loading && error === ''
   const supervisorStatus = controlStatus(tasks, 'supervisor', ledgerConfirmed)
   const discoveryStatus = controlStatus(tasks, 'discovery', ledgerConfirmed)

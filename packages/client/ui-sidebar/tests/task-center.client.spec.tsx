@@ -303,3 +303,13 @@ it('does not infer an objective from invalid metadata or activate duplicate disc
   expect(screen.getByText('Exploración no confirmada')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Explorar autonomía' })).toBeNull()
 })
+
+it('keeps a recorded discovery observation in history without treating it as an active mission', async () => {
+  const call = vi.fn().mockResolvedValue({ ok: true, value: [supervisorTask,
+    { ...discoveryTask, nextExperiment: { title: 'Prueba observada', next: 'Comparar fixtures del inventario.', state: 'observed', attempts: 1 } }] })
+  render(<TaskCenter connection={{ rpc: { call } }} onClose={vi.fn()} companion />)
+  await screen.findByText('Exploración activa')
+  expect(screen.getByRole('button', { name: 'Misiones (1)' })).toBeTruthy()
+  expect(screen.getByText('0 activas · 1 en total')).toBeTruthy()
+  expect(screen.getByText('Experimento observado')).toBeTruthy()
+})
