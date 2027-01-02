@@ -2624,6 +2624,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Tool registry and execution pipeline. Scoped registrations shadow globals; one visibility resolver feeds presentation, lookup, and dispatch.',
     methods: [
       {
+        signature: 'isCurrentNativeLengthFormClaim(scope: ScopeKey | undefined, text: string, requestProvider?: string): boolean',
+        description: 'Exact current local root claim for presentation-only native form guidance.',
+        parameters: [{ name: 'scope', description: 'Current request scope, never a caller-supplied identity.' }, { name: 'text', description: 'Current incoming user text.' }, { name: 'requestProvider', description: 'Actual resolved provider.' }],
+        returns: 'Whether the current claim supports the native-only presentation route.',
+      },
+      {
         signature: 'presentAs(mode: ToolPresentationMode): () => void',
         description: 'Present the calling scope\'s tools in `mode` instead of the deployment default. Nearest scope on the chain wins, so a preset\'s standing declaration covers every agent joined under it.\n\nScoped only, and one declaration per scope: this is how an agent preset composes Code Mode agents beside native ones in the same process, and a process-global override would be the `mode` config field instead.',
         parameters: [{ name: 'mode', description: 'the presentation the covered agents\' models see.' }],
@@ -6256,7 +6262,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolRuntime',
-    declaration: 'export class ToolRuntime extends Service {\n    static inject;\n    static Config: z<Config>;\n    readonly [TOOL_RUNTIME_SCHEDULER]: ToolRuntimeScheduler;\n    constructor(ctx: Context, config: Config = {});\n    presentAs(mode: ToolPresentationMode): () => void;\n    register(definition: ToolDefinition): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    limitGlobalTools(allow: readonly string[]): () => void;\n    guard(guard: ToolGuard): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    schemas(scope?: ScopeKey): ToolSchema[];\n    executionMode(exec: ToolExecutionInput): ToolExecutionMode;\n    async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>;\n    [CAPTURE_NATIVE_CANVAS_WRITE](exec: ToolRunContext, path: string, html: string): void;\n    [CONSUME_NATIVE_CANVAS_WRITE](exec: ToolRunContext, id: string): string;\n}',
+    declaration: 'export class ToolRuntime extends Service {\n    static inject;\n    static Config: z<Config>;\n    readonly [TOOL_RUNTIME_SCHEDULER]: ToolRuntimeScheduler;\n    isCurrentNativeLengthFormClaim(scope: ScopeKey | undefined, text: string, requestProvider?: string): boolean;\n    constructor(ctx: Context, config: Config = {});\n    presentAs(mode: ToolPresentationMode): () => void;\n    register(definition: ToolDefinition): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    limitGlobalTools(allow: readonly string[]): () => void;\n    guard(guard: ToolGuard): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    schemas(scope?: ScopeKey): ToolSchema[];\n    executionMode(exec: ToolExecutionInput): ToolExecutionMode;\n    async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>;\n    [CAPTURE_NATIVE_CANVAS_WRITE](exec: ToolRunContext, path: string, html: string): void;\n    [CONSUME_NATIVE_CANVAS_WRITE](exec: ToolRunContext, id: string): string;\n}',
   },
   {
     name: 'ToolRuntimeScheduler',

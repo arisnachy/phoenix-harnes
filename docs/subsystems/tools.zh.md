@@ -525,6 +525,14 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 Tool registry and execution pipeline. Scoped registrations shadow globals; one visibility resolver feeds presentation, lookup, and dispatch.
 
 ```ts cordis-catalog
+/** Exact current local root claim for presentation-only native form guidance.
+ * @param scope - Current request scope, never a caller-supplied identity.
+ * @param text - Current incoming user text.
+ * @param requestProvider - Actual resolved provider.
+ * @returns Whether the current claim supports the native-only presentation route.
+ */
+isCurrentNativeLengthFormClaim(scope: ScopeKey | undefined, text: string, requestProvider?: string): boolean
+
 /**
  * Present the calling scope's tools in `mode` instead of the deployment
  * default. Nearest scope on the chain wins, so a preset's standing

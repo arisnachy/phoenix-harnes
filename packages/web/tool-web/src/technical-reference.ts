@@ -1,6 +1,6 @@
 /** Bounded primary-publisher discovery, not manufacturer or document verification. */
 import type { Context } from '@phoenix-ai/cordis'
-import { parseNaturalTechnicalDocument } from '@phoenix-ai/dsh-tools'
+import { parseNaturalTechnicalDocument, parseFrontTechnicalDocument, type FrontTechnicalDocument } from '@phoenix-ai/dsh-tools'
 import { awaitSearchWork, filterSearchConstraints, gatherSearchQueries, hasExplicitSearchOperators,
   preciseSearchAnchors, selectSearchLeads, technicalReferenceIntent, candidateUrl, type WebSearchSource, type WebFetchResult,
   type ManufacturerLookupOutcome,
@@ -18,6 +18,8 @@ interface TechnicalIntent {
 export interface TechnicalReadIdentity {
   readonly model: string
   readonly family?: string
+  /** Only the bounded front-request topic, not arbitrary source/model text. */
+  readonly frontTopic?: string
 }
 
 interface TechnicalLead {
@@ -293,7 +295,33 @@ function literalTechnicalTerm(text: string, term: string): boolean {
   return pattern.test(normalize(text))
 }
 
-/** Require the actual readable source excerpt to carry both exact identity terms.
+// Each requested specification facet must be present in the actual complete
+// visible source and its chosen excerpt. Generic "technical specifications",
+// packaging and warranty prose never establish an unrelated requested topic.
+const frontTopicFacets: ReadonlyArray<readonly [RegExp, RegExp]> = [
+  [/\b(?:memory|memoria|ram)\b/u, /\b(?:memory|memoria|ram)\b/u],
+  [/\bddr2\b/u, /\bddr2\b/u], [/\bddr3\b/u, /\bddr3\b/u],
+  [/\bddr4\b/u, /\bddr4\b/u], [/\bddr5\b/u, /\bddr5\b/u],
+  [/\becc\b/u, /\b(?:ecc|error correct(?:ing|ion) code|codigo de correccion de errores)\b/u],
+  [/\b(?:capacity|capacidad|max(?:imum)? memory|memory(?: ddr[2345])? max(?:imum)?|memoria(?: ddr[2345])? maxima)\b/u,
+    /\b(?:capacity|capacidad|max(?:imum)? memory|memory size|memoria maxima|tamano de memoria)\b/u],
+  [/\b(?:speed(?:s)?|velocidad(?:es)?|frequency|frecuencia)\b/u,
+    /\b(?:speed(?:s)?|velocidad(?:es)?|frequency|frecuencia|mhz|ghz|mt s)\b/u],
+  [/\b(?:channels|canales)\b/u, /\b(?:channels?|canales?|canal)\b/u],
+  [/\b(?:power|potencia|consumption|consumo)\b/u, /\b(?:power|potencia|consumption|consumo|tdp)\b/u],
+  [/\b(?:voltage|voltaje)\b/u, /\b(?:voltage|voltaje|tension electrica)\b/u],
+  [/\b(?:temperature|temperatura)\b/u, /\b(?:temperature|temperatura)\b/u],
+  [/\b(?:dimensions|dimensiones)\b/u, /\b(?:dimensions?|dimensiones?|width|height|depth|ancho|alto|profundidad)\b/u],
+  [/\b(?:interfaces?|interfaz)\b/u, /\b(?:interfaces?|interfaz)\b/u],
+]
+function hasFrontTechnicalTopic(topic: string, content: string): boolean {
+  const requested = normalizeResearchText(topic)
+  const visible = normalizeResearchText(content)
+  const required = frontTopicFacets.filter(([intent]) => intent.test(requested))
+  return required.length > 0 && required.every(([, evidence]) => evidence.test(visible))
+}
+
+/** Require the actual readable source excerpt to carry both exact identity terms and any bounded front topic.
  * @param content - Already governed visible text, never URL/title metadata.
  * @param identity - Exact model and optional narrowed family from discovery.
  * @returns Whether both required literal terms occur with full boundaries.
@@ -301,11 +329,36 @@ function literalTechnicalTerm(text: string, term: string): boolean {
 export function hasTechnicalReadIdentity(content: string, identity: TechnicalReadIdentity): boolean {
   return literalTechnicalTerm(content, identity.model)
     && (identity.family === undefined || literalTechnicalTerm(content, identity.family))
+    && (identity.frontTopic === undefined || hasFrontTechnicalTopic(identity.frontTopic, content))
 }
 
 function pdfCandidate(source: WebSearchSource): boolean {
   try { return /\.pdf$/iu.test(decodeURIComponent(new URL(source.url).pathname)) }
   catch { return true }
+}
+
+/** Exact front identity query with the user's literal topic and optional exact publisher scope.
+ * @param front - Bounded parsed front specification request.
+ * @param documentaryTerms - Host-selected fixed document-discovery phrase.
+ * @returns No guessed URL or publisher; explicit site is literal from the request.
+ */
+export function frontTechnicalQuery(front: FrontTechnicalDocument, documentaryTerms: 'technical specifications' | 'official datasheet'): string {
+  // One topical query and one concise document query retain the same identity.
+  // Do not require every incidental specification word as a search anchor.
+  const topic = documentaryTerms === 'technical specifications' ? front.topic + ' ' : ''
+  return '"' + front.namedSubject + '" "' + front.model + '" ' + topic + documentaryTerms
+    + (front.publisherHost === undefined ? '' : ' site:' + front.publisherHost)
+}
+
+/** Literal exact model and named product in discovery metadata; host constraint is not proof of authorship.
+ * @param front - Parsed current request.
+ * @param source - Governed discovery result.
+ * @returns Admitted lead only, not verified evidence.
+ */
+export function frontTechnicalLead(front: FrontTechnicalDocument, source: WebSearchSource): boolean {
+  return candidateUrl(source.url) !== undefined
+    && (front.publisherHost === undefined || scopedHost(source, front.publisherHost))
+    && literalTechnicalMetadata(source, front.model) && literalTechnicalMetadata(source, front.namedSubject)
 }
 
 /**
@@ -317,7 +370,11 @@ function pdfCandidate(source: WebSearchSource): boolean {
  */
 export async function discoverTechnicalReference(ctx: Pick<Context, 'web'>, question: string,
   signal: AbortSignal): Promise<TechnicalReferenceDiscovery | undefined> {
-  const legacy = technicalIntent(question)
+  const front = parseFrontTechnicalDocument(question)
+  // The user supplied an exact host. Never discover a different publisher or
+  // relax that scope after a failed literal search.
+  if (front?.publisherHost !== undefined) return undefined
+  const legacy = front === undefined ? technicalIntent(question) : undefined
   const natural = parseNaturalTechnicalDocument(question)
   const intent: TechnicalIntent | undefined = legacy ?? (natural === undefined ? undefined : {
     manufacturer: natural.namedSubject, model: natural.model, topic: 'technical specifications',

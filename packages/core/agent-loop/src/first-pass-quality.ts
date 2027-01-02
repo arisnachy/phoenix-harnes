@@ -5,6 +5,8 @@
  * @module dsh-agent-loop/first-pass-quality
  */
 
+import { nativeLengthFormIntent } from '@phoenix-ai/dsh-tools'
+
 // oxlint-disable-next-line @stylistic/max-len -- Closed bilingual matcher kept auditable as one regex.
 const ACTION = /\b(?:build|implement|develop|fix|repair|create|write|draft|prepare|plan|compare|analyse|analyze|research|investigate|review|audit|design|generate|optimize|solve|evaluate|improve|deliver|make|need|want|haz|hacer|crea|crear|escribe|redacta|prepara|preparar|planifica|planificar|compara|comparar|analiza|analizar|investiga|investigar|revisa|revisar|diseña|diseñar|genera|generar|optimiza|optimizar|resuelve|resolver|eval[uú]a|evaluar|mejora|mejorar|entrega|entregar|arregla|arreglar|corrige|corregir|quiero|necesito)\b/iu
 // oxlint-disable-next-line @stylistic/max-len -- Closed bilingual matcher kept auditable as one regex.
@@ -38,8 +40,6 @@ const GENERAL_PROBLEM = /\b(?:problemas?|problems?|casos?|cases?|tareas?|tasks?|
 const INTERACTIVE_FORM = /\b(?:calculadora\p{L}*|calculator\p{L}*|formulario\p{L}*|forms?|quiz(?:zes)?|cuestionario\p{L}*|escala\s+(?:cl[ií]nica|de\s+riesgo|de\s+puntuaci[oó]n)|(?:imc|bmi)\s+calculator)\b/iu
 // oxlint-disable-next-line @stylistic/max-len -- Specific requests for scored instruments in any domain.
 const ASSESSMENT_FORM = /\b(?:mini[ -]?cog|deterioro\s+cognitivo|cognitive\s+(?:impairment|screening)|prueba\s+(?:psicol[oó]gica|m[eé]dica|cognitiva)|evaluaci[oó]n\s+(?:cognitiva|psicol[oó]gica)|assessment|tamizaje|cribado|inventario|cuestionario|escala(?:s)?|likert|psychometric|psicom[eé]tric\p{L}*)\b/iu
-const CONVERTER = /\b(?:conversor(?:a)?|convertidor(?:a)?|converter)\b/iu
-const LENGTH = /\b(?:longitud|length|metros?|meters?|(?:kil[oó]|cent[ií])metros?|(?:kilo|centi)meters?|mm|km|cm|pulgadas?|inches?)\b/iu
 const MAX_CHECK_GROUPS = 3
 const DOMAIN_CHECKS = {
   decisions: 'For feasibility: separate constraints from assumptions; compare alternatives, seek a counterexample and prove the bound or qualify optimality/impossibility claims.',
@@ -49,11 +49,16 @@ const DOMAIN_CHECKS = {
   artifact: 'For deliverables: inspect the actual generated file or live output for correctness, completeness and format.',
   performance: 'For efficiency: avoid redundant calls and test one relevant worst-case input.',
   interactive: 'For calculators: emit native smart_form with input-dependent outputs.expression and live results, never decorative buttons.',
-  lengthConversion: 'For a known length converter (mm/cm/m/km/in), prefer native smart_form version 1, kind calculator. '
-    + 'Use one number/range field with id,label,type,unit (no numeric bounds on the field). '
-    + 'Use props.unitConversion:{version:1,domain:{min:"0",max:"1000",step:"0.5",default:"10"},outputs:['
-    + '{id,label,unit,display:{mode:"exact_decimal"}}]}; omit props.outputs and formulas. For deliberately rounded output only '
-    + 'use display:{mode:"rounded",digits:2,rounding:"half_away_from_zero"}. Native factors and visibility of precision are independent of model code.',
+  lengthConversion: 'For a supported native length converter (mm/cm/m/km/in), the native smart_form version 1 contract is: '
+    + 'One complete valid JSON object goes between opening ```generative-ui and closing ``` fences; component:"smart_form", props with id,title,kind:"calculator". '
+    + 'Use exactly one field with id,label,type:"number" or "range",unit, and no numeric bounds on the field. '
+    + 'Use props.unitConversion:{version:1,domain:{min,max,step,default},outputs:[{id,label,unit,display}]}; '
+    + 'write the requested min, max, step and default as exact decimal strings and include each requested target unit. '
+    + 'Use display:{mode:"exact_decimal"} for exact results; only if explicitly requested use mode:"rounded",digits,rounding:"half_away_from_zero". '
+    + 'Omit props.outputs and formulas; native factors, reset and live updates need no model call. '
+    + 'When the request still calls for this supported native form, prefer that block over HTML.',
+  nativeLengthFormClaim: 'For this exact current native form request, do not call phoenix_canvas or create HTML; '
+    + 'emit only the native block if prose was explicitly excluded.',
   assessment: 'For tests, scales and assessments: distinguish administration from score entry. Use scale_form with administration steps (prepare/administer/score), item options and exact points, scoring min/max, source, version, population and cautious interpretation; or smart_form for complex expressions. Verify an officially named protocol and authorized language version; never invent clinical validity, cutoffs or licensed test stimuli. Show what is missing instead of pretending a two-question score entry is the entire instrument.',
 } as const
 
@@ -61,15 +66,15 @@ const DOMAIN_CHECKS = {
  * Return a concise first-request quality contract for a substantive task.
  * Nothing here authorizes tools, creates agents, blocks a turn or starts a retry.
  * @param userText - Original directly supplied human text, never tool output.
+ * @param nativeFormClaim - Exact current human local root claim verified by ToolRuntime.
  * @returns A short trusted system section, or empty string for ordinary chat.
  */
-export function firstPassQualityGuidance(userText: string): string {
+export function firstPassQualityGuidance(userText: string, nativeFormClaim = false): string {
   const text = userText.slice(0, 16_000).trim()
   if (text.length === 0) return ''
   const decision = DECISION.test(text) || DECISION_ADDITIONAL.test(text)
-  const assessment = ASSESSMENT_FORM.test(text)
-  const lengthConversion = CONVERTER.test(text) && LENGTH.test(text)
-    && (ACTION.test(text) || ACTION_ADDITIONAL.test(text) || /\binteractiv\w*\b/iu.test(text))
+  const lengthConversion = nativeLengthFormIntent(text)
+  const assessment = !lengthConversion && ASSESSMENT_FORM.test(text)
   const interactive = INTERACTIVE_FORM.test(text) || assessment || lengthConversion
   const actionable = ACTION.test(text) || ACTION_ADDITIONAL.test(text) || interactive
     || (decision && (DECISION_QUESTION.test(text) || FEASIBILITY_QUESTION.test(text)))
@@ -93,6 +98,7 @@ export function firstPassQualityGuidance(userText: string): string {
   const execution = [
     ...(assessment ? [DOMAIN_CHECKS.assessment] : lengthConversion ? [DOMAIN_CHECKS.lengthConversion]
       : interactive ? [DOMAIN_CHECKS.interactive] : []),
+    ...(lengthConversion && nativeFormClaim ? [DOMAIN_CHECKS.nativeLengthFormClaim] : []),
     ...(code ? [DOMAIN_CHECKS.code] : []),
     ...(artifact ? [DOMAIN_CHECKS.artifact] : []),
     ...(performance ? [DOMAIN_CHECKS.performance] : []),

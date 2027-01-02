@@ -2643,6 +2643,58 @@ it.each([
   } finally { await ctx.fiber.dispose() }
 })
 
+it('keeps a genuine native conversion request out of HTML tools even with a full local catalog', async () => {
+  const request = 'Crea una interfaz inteligente interactiva dentro del chat, no una p\u00e1gina HTML ni una respuesta de texto. Quiero convertir longitudes de metros a kil\u00f3metros y cent\u00edmetros en tiempo real. Control deslizante de 0 a 250 metros, paso 1, inicial 10 metros, reiniciar y mostrar los resultados de forma exacta, no redondeada. Debe seguir funcionando sin conexi\u00f3n y sin otra llamada al modelo al mover el control. Datos ficticios. Usa los componentes nativos del chat.'
+  let fullCatalogError: unknown
+  const nativeBlock = ['```generative-ui', JSON.stringify({
+    component: 'smart_form', version: 1,
+    props: {
+      id: 'longitudes', title: 'Conversor de longitudes', kind: 'calculator',
+      fields: [{ id: 'metros', label: 'Metros', type: 'range', unit: 'm' }],
+      unitConversion: {
+        version: 1, domain: { min: '0', max: '250', step: '1', default: '10' },
+        outputs: [
+          { id: 'km', label: 'Kilómetros', unit: 'km', display: { mode: 'exact_decimal' } },
+          { id: 'cm', label: 'Centímetros', unit: 'cm', display: { mode: 'exact_decimal' } },
+        ],
+      },
+    },
+  }), '```'].join('\n')
+  const adapter = new NavigationAdapter([{ text: nativeBlock, before: async () => {
+    try {
+      await checkFullCatalog()
+    } catch (error) { fullCatalogError = error }
+  } }])
+  const ctx = await mountAgentLoop(adapter)
+  for (const name of ['phoenix_canvas', 'phoenix_website_preview', 'read', 'write']) ctx.tools.register(tool(name))
+  const agent = ctx.agentLoop.create(SessionId('native-length-form-routing'), { provider: 'phoenix-local', model: 'navigation-test' })
+  const checkFullCatalog = async () => {
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local',
+      incomingUserText: request, localToolBudget: { maxTools: 100, maxSchemaChars: 100_000 } })
+    const names = assembly.tools.map(item => item.name)
+    expect(names).not.toContain('phoenix_canvas')
+    expect(names).not.toContain('phoenix_website_preview')
+    expect(ctx.tools.get('phoenix_canvas', agent)).toBeDefined()
+    expect(ctx.tools.isCurrentNativeLengthFormClaim(agent, request, 'phoenix-local')).toBe(true)
+    expect(ctx.tools.isCurrentNativeLengthFormClaim(agent, 'different request', 'phoenix-local')).toBe(false)
+  }
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message(request, { kind: 'user' }))
+    await idle
+    expect(fullCatalogError).toBeUndefined()
+    expect(adapter.requests).toHaveLength(1)
+    expect(adapter.requests[0]?.system).toContain('props.unitConversion')
+    expect(adapter.requests[0]?.system).toContain('do not call phoenix_canvas')
+    expect(ctx.tools.isCurrentNativeLengthFormClaim(agent, request, 'phoenix-local')).toBe(false)
+    expect(adapter.requests[0]?.tools?.map(item => item.name)).not.toContain('phoenix_canvas')
+    expect(agent.session.events.filter(event => event.type === 'tool/call')).toHaveLength(0)
+    const ordinary = await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local',
+      incomingUserText: 'Crea un simulador de pendulo interactivo.', localToolBudget: { maxTools: 100, maxSchemaChars: 100_000 } })
+    expect(ordinary.tools.map(item => item.name)).toContain('phoenix_canvas')
+  } finally { await ctx.fiber.dispose() }
+})
+
 it('never offers a hidden mini-app tool or executes a substitute', async () => {
   const adapter = new NavigationAdapter([{ text: 'Done.' }])
   const ctx = await mountAgentLoop(adapter)

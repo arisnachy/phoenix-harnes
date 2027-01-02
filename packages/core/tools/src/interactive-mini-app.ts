@@ -1,5 +1,6 @@
 /** High-confidence presentation-only selection of an ordinary in-chat interactive mini-app. */
 import { canvasEventBudget, isCanvasReceiptGuidance, MAX_CANVAS_RAW_EVENTS } from './canvas-receipt-window.ts'
+import { nativeLengthFormIntent } from './native-length-form-intent.ts'
 
 const REQUEST = new RegExp(
   String.raw`^¿?(?:(?:por favor[,\s]+|please\s+|quiero que\s+|puedes\s+|podrias\s+|me gustaria que\s+|can you\s+|could you\s+))?`
@@ -49,7 +50,7 @@ const SOURCE_ONLY = new RegExp(
  * @returns A presentation hint, not permission, execution or a guarantee of correctness.
  */
 export function interactiveMiniAppIntent(text: string): boolean {
-  if (text.length === 0 || text.length > 4096) return false
+  if (text.length === 0 || text.length > 4096 || nativeLengthFormIntent(text)) return false
   const request = text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim()
   if (SOURCE_ONLY.test(request) || /^(?:no|never|don't|do not)\b/u.test(request)) return false
   // Chinese requests can express the same direct deliverable without Latin word boundaries.

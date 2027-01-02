@@ -5,7 +5,9 @@
  */
 import { createHash } from 'node:crypto'
 import { buildExpertResearchContract, type ExpertResearchContract } from './expert-research.ts'
-import { boundedTechnicalSlice, discoverTechnicalReference, hasTechnicalReadIdentity, publicMarkup, type TechnicalReadIdentity } from './technical-reference.ts'
+import { boundedTechnicalSlice, discoverTechnicalReference, frontTechnicalLead, frontTechnicalQuery, hasTechnicalReadIdentity,
+  publicMarkup, type TechnicalReadIdentity } from './technical-reference.ts'
+import { parseFrontTechnicalDocument } from '@phoenix-ai/dsh-tools'
 import type { Context } from '@phoenix-ai/cordis'
 import { awaitSearchWork, filterSearchConstraints, originalSearchRejection,
   queryWithoutSearchOperators, searchConstraintNotice } from '@phoenix-ai/dsh-web'
@@ -191,9 +193,11 @@ async function readLead(
     }
     let body = result.body.content
     if (technical) {
-      if (new URL(source.url).origin !== new URL(result.url).origin || result.truncated)
+      // A different same-origin final path would misattribute its evidence to
+      // the original discovery URL. Reject it rather than silently relabeling.
+      if (sourceKey(source.url) !== sourceKey(result.url) || result.truncated)
         return { ...source, status: 'unavailable', httpStatus: result.statusCode, accessedAt,
-          detail: 'Technical document origin or completeness was not preserved.' }
+          detail: 'Exact technical document URL or completeness was not preserved.' }
       if (result.body.kind === 'html') {
         const markup = publicMarkup(body, true)
         if (markup === undefined) return { ...source, status: 'not_checked', httpStatus: result.statusCode, accessedAt,
@@ -209,7 +213,7 @@ async function readLead(
     const content = readableResearchExcerpt(body, result.body.kind, 48_000)
     if (technical !== undefined && !hasTechnicalReadIdentity(content, technical))
       return { ...source, status: 'read_off_topic', httpStatus: result.statusCode, accessedAt,
-        detail: 'The complete visible text does not contain both requested technical identity terms.' }
+        detail: 'The complete visible text does not contain the requested technical identity and specification context.' }
     if (content.length < 100) {
       return { ...source, status: 'unavailable', httpStatus: result.statusCode, accessedAt,
         detail: 'Content was too short to substantiate research claims.' }
@@ -257,6 +261,8 @@ export async function investigateResearch(
   const isBudgetAborted = (): boolean => budgetSignal.aborted
   let budgetExhausted = false
   const initial = plan(input.question, input.domain, 0)
+  const front = initial.domain === 'general' ? parseFrontTechnicalDocument(input.question) : undefined
+  const evidenceQuestion = front === undefined ? input.question : frontTechnicalQuery(front, 'technical specifications')
   const maxBatches = Math.min(initial.totalBatches, depth === 'expert' ? 8 : depth === 'deep' ? 3 : 2)
   const maxToRead = depth === 'expert' ? 16 : depth === 'deep' ? 8 : 5
   const readsPerBatch = depth === 'expert' ? 4 : 3
@@ -342,7 +348,10 @@ export async function investigateResearch(
     }
     outcomes.push(outcome)
     let technical: Awaited<ReturnType<typeof discoverTechnicalReference>>
-    if (batch === 0 && outcome.sources.length === 0 && queryPlan.domain === 'general') {
+    const directSources = front === undefined ? outcome.sources : outcome.sources.filter(source => frontTechnicalLead(front, source))
+    if (batch === 0 && directSources.length === 0 && front?.publisherHost !== undefined)
+      technicalNotes.push('No exact model and named-product lead was established on the requested publisher host; scope was not widened.')
+    if (batch === 0 && directSources.length === 0 && queryPlan.domain === 'general' && front?.publisherHost === undefined) {
       try { technical = await discoverTechnicalReference(ctx, input.question, budgetSignal) }
       catch (error) {
         signal.throwIfAborted()
@@ -360,12 +369,14 @@ export async function investigateResearch(
       technicalExact.set(sourceKey(lead.source.url), lead.identity)
       return [lead.source]
     }) ?? []
-    for (const source of [...outcome.sources, ...exactTechnical]) {
+    for (const source of [...directSources, ...exactTechnical]) {
       const key = sourceKey(source.url)
       if (seen.has(key)) continue
       seen.add(key)
-      const score = assessResearchRelevance(input.question, source, queryPlan.domain)
+      if (front !== undefined && !frontTechnicalLead(front, source)) continue
+      const score = assessResearchRelevance(evidenceQuestion, source, queryPlan.domain)
       if (!score.relevant) continue
+      if (front !== undefined) technicalExact.set(key, { model: front.model, family: front.namedSubject, frontTopic: front.topic })
       leads.push({
         url: key, title: source.title ?? new URL(key).hostname,
         ...(source.snippet === undefined ? {} : { snippet: source.snippet }),
@@ -401,7 +412,7 @@ export async function investigateResearch(
       // no evidence, but does not discard a completed read. A caller cancellation
       // still aborts the report before any results are returned.
       const checked = await Promise.all(group.map(lead =>
-        readLead(ctx, input.question, lead, budgetSignal, technicalExact.get(sourceKey(lead.url)))))
+        readLead(ctx, evidenceQuestion, lead, budgetSignal, technicalExact.get(sourceKey(lead.url)))))
       signal.throwIfAborted()
       budgetExhausted = isBudgetAborted()
       for (const doc of checked) {

@@ -12,7 +12,7 @@ import {
 import type { CanvasAction } from './GenerativeCanvas.tsx'
 import { assessmentCatalog } from './AssessmentCatalog.ts'
 import { ScaleForm, parseScaleForm, type ScaleFormSpec } from './ScaleForm.tsx'
-import { generateAssessmentPdf } from './AssessmentReportPdf.ts'
+import { ASSESSMENT_IDENTITY_MAX_LENGTH, AssessmentIdentityError, generateAssessmentPdf } from './AssessmentReportPdf.ts'
 import { smartAssessmentReport } from './AssessmentReportModel.ts'
 import css from './SmartFormSurface.module.css'
 
@@ -196,7 +196,7 @@ export function SmartFormWorkspace({ initial,onAction,title }:Props):ReactNode {
       a.href=url;a.download='PHOENIX-formulario-'+active.props.id+'.pdf';a.click()
       URL.revokeObjectURL(url)
       setMessage('Informe PDF generado localmente, sin guardar los datos.')
-    }catch{setMessage('No fue posible generar el informe PDF.')}
+    }catch(error){setMessage(error instanceof AssessmentIdentityError?error.message:'No fue posible generar el informe PDF.')}
   }
   const shareIndex=()=>onAction?.(
     'Este es el índice de formularios guardados en PHOENIX. Pídeme abrir un formulario para enviarte su definición completa: '+JSON.stringify(libraryIndex()),'draft')
@@ -262,11 +262,11 @@ export function SmartFormWorkspace({ initial,onAction,title }:Props):ReactNode {
           <summary>Datos del informe profesional PDF <span>Identificación, contexto y análisis del evaluador</span></summary>
           <div className={css.reportEditorFields}>
             <label>Persona evaluada / código
-              <input type="text" maxLength={120} value={reportIdentity.participant}
+              <input type="text" maxLength={ASSESSMENT_IDENTITY_MAX_LENGTH} value={reportIdentity.participant}
                 onChange={(e)=>{const value=e.currentTarget.value;setReportIdentity(old=>({ ...old,participant:value }))}}/>
             </label>
             <label>Profesional responsable y matrícula
-              <input type="text" maxLength={120} value={reportIdentity.professional}
+              <input type="text" maxLength={ASSESSMENT_IDENTITY_MAX_LENGTH} value={reportIdentity.professional}
                 onChange={(e)=>{const value=e.currentTarget.value;setReportIdentity(old=>({ ...old,professional:value }))}}/>
             </label>
             <label>Motivo y contexto

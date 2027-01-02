@@ -1,21 +1,26 @@
 import { useState, type ReactNode } from 'react'
 import { PhoenixStatusPill, PhoenixUiIcon, type PhoenixStatusTone } from '@phoenix-ai/dsh-client-ui-primitives'
 import type { CanvasAction } from './GenerativeCanvas.tsx'
-import { generateAssessmentPdf } from './AssessmentReportPdf.ts'
+import { ASSESSMENT_IDENTITY_MAX_LENGTH, AssessmentIdentityError, generateAssessmentPdf } from './AssessmentReportPdf.ts'
 import { scaleAssessmentReport } from './AssessmentReportModel.ts'
 import css from './InteractiveUi.module.css'
 
 type ScaleChoice = { readonly label: string; readonly score: number }
 type ScaleItem = { readonly id: string; readonly question: string; readonly options: readonly ScaleChoice[]; readonly help?: string }
 type ScaleStep = {
-  readonly id: string; readonly title: string; readonly instruction: string
+  readonly id: string
+  readonly title: string
+  readonly instruction: string
   readonly phase: 'prepare' | 'administer' | 'score'
 }
 type ScaleDomain = {
-  readonly id: string; readonly label: string; readonly items: readonly string[]
+  readonly id: string
+  readonly label: string
+  readonly items: readonly string[]
 }
 type ScaleScoring = {
-  readonly min: number; readonly max: number
+  readonly min: number
+  readonly max: number
   readonly direction?: 'higher-worse' | 'higher-better' | 'descriptive'
   readonly note?: string
 }
@@ -186,8 +191,11 @@ export function scoreScale(spec: ScaleFormSpec, answers: Record<string, number>)
   readonly total: number | null
   readonly band?: ScaleBand
   readonly domains: readonly {
-    readonly id: string; readonly label: string
-    readonly value: number | null; readonly min: number; readonly max: number
+    readonly id: string
+    readonly label: string
+    readonly value: number | null
+    readonly min: number
+    readonly max: number
   }[]
 } {
   let answered = 0
@@ -199,15 +207,23 @@ export function scoreScale(spec: ScaleFormSpec, answers: Record<string, number>)
     total += answer
     answered += 1
   }
-  const domains = (spec.props.domains ?? []).map(domain => {
-    const items = domain.items.map(id => spec.props.items.find(item => item.id === id)!)
+  const domains = (spec.props.domains ?? []).map((domain) => {
+    const items = domain.items.map((id) => {
+      const item = spec.props.items.find(entry => entry.id === id)
+      if (item === undefined) throw new Error('Invalid scale domain item')
+      return item
+    })
     const min = items.reduce((s,item) => s + Math.min(...item.options.map(o => o.score)), 0)
     const max = items.reduce((s,item) => s + Math.max(...item.options.map(o => o.score)), 0)
     const complete = domain.items.every(id => Object.prototype.hasOwnProperty.call(answers,id)
       && spec.props.items.find(item => item.id === id)?.options.some(o => o.score === answers[id]))
     return {
       id:domain.id,label:domain.label,min,max,
-      value:complete ? domain.items.reduce((s,id) => s + answers[id]!,0) : null,
+      value:complete ? domain.items.reduce((s, id) => {
+        const answer = answers[id]
+        if (answer === undefined) throw new Error('Incomplete scale domain')
+        return s + answer
+      }, 0) : null,
     }
   })
   if (answered !== spec.props.items.length) return { answered, total: null, domains }
@@ -217,7 +233,9 @@ export function scoreScale(spec: ScaleFormSpec, answers: Record<string, number>)
 
 /** Keep legacy score-valued selects while disambiguating equal-score choices. */
 function choiceValue(item: ScaleItem, index: number): string {
-  const score = item.options[index]!.score
+  const option = item.options[index]
+  if (option === undefined) throw new Error('Invalid scale choice index')
+  const score = option.score
   return item.options.filter(option => option.score === score).length > 1
     ? 'choice:' + String(index) : String(score)
 }
@@ -242,9 +260,8 @@ export function ScaleForm({ spec, onAction, verified=false, restoredFromCatalog=
   const answers: Record<string, number> = {}
   for (const item of spec.props.items) {
     const choice = selected[item.id]
-    if (choice !== undefined && item.options[choice] !== undefined) {
-      answers[item.id] = item.options[choice]!.score
-    }
+    const option = choice === undefined ? undefined : item.options[choice]
+    if (option !== undefined) answers[item.id] = option.score
   }
   const warnings = [...scaleProtocolWarnings(spec),
     ...(!verified ? ['La versión y procedencia no están autenticadas por el catálogo profesional.'] : [])]
@@ -267,8 +284,8 @@ export function ScaleForm({ spec, onAction, verified=false, restoredFromCatalog=
       link.click()
       URL.revokeObjectURL(url)
       setReportError('')
-    }catch{
-      setReportError('No fue posible crear el informe PDF. Revisa las respuestas.')
+    }catch(error){
+      setReportError(error instanceof AssessmentIdentityError?error.message:'No fue posible crear el informe PDF. Revisa las respuestas.')
     }
   }
   const riskSignal=/phq[ -]?9/iu.test(spec.props.title)&&((answers.q9??0)>0)
@@ -326,7 +343,7 @@ export function ScaleForm({ spec, onAction, verified=false, restoredFromCatalog=
             className={css.answerChoice+(selected[item.id]===i?' '+css.answerSelected:'')}>
             <input type="radio" name={'assessment-'+index} value={choiceValue(item,i)}
               checked={selected[item.id]===i}
-              onChange={() => { setSelected(old=>({...old,[item.id]:i})); setCopied(false) }} />
+              onChange={() => { setSelected(old=>({ ...old,[item.id]:i })); setCopied(false) }} />
             <span>{option.label.replace(/\s*\(-?\d+\)$/u,'')}</span>
           </label>)}
         </div>
@@ -376,55 +393,57 @@ export function ScaleForm({ spec, onAction, verified=false, restoredFromCatalog=
     <details className={css.reportPanel}>
       <summary>Informe profesional · PDF <span>Datos, interpretación y anexo de respuestas</span></summary>
       <div className={css.reportContent}>
-      <p>El PDF incluye puntuación, respuestas, método, fuentes, limitaciones y
-        un espacio para el análisis del profesional. Requiere revisión y firma.</p>
-      <label className={css.question}>Nombre o código de la persona evaluada
-        <input type="text" maxLength={120} value={participant}
-          onChange={e=>setParticipant(e.currentTarget.value)} placeholder="Opcional" />
-      </label>
-      <label className={css.question}>Profesional evaluador
-        <input type="text" maxLength={120} value={professional}
-          onChange={e=>setProfessional(e.currentTarget.value)} placeholder="Nombre y matrícula, si corresponde" />
-      </label>
-      <label className={css.question}>Motivo de evaluación y contexto
-        <textarea rows={2} maxLength={1500} value={context}
-          onChange={e=>setContext(e.currentTarget.value)} placeholder="Motivo, entorno, fecha, contexto relevante" />
-      </label>
-      <label className={css.question}>Observaciones del profesional
-        <textarea rows={3} maxLength={2500} value={observations}
-          onChange={e=>setObservations(e.currentTarget.value)} placeholder="Observaciones objetivas; no inventar hallazgos" />
-      </label>
-      <label className={css.question}>Recomendaciones y seguimiento
-        <textarea rows={3} maxLength={2500} value={recommendations}
-          onChange={e=>setRecommendations(e.currentTarget.value)} placeholder="Plan individualizado por el profesional" />
-      </label>
-      <div className={css.actions}>
-        <button type="button" disabled={scored.total===null} onClick={exportPdf}>
-          <PhoenixUiIcon name="file" size={15}/> Generar informe PDF completo
-        </button>
-      </div>
-      {reportError&&<p role="alert" className={css.disclaimer}>{reportError}</p>}
-      {onAction&&<div className={css.actions}>
-        <label><input type="checkbox" checked={shareConsent}
-          onChange={e=>setShareConsent(e.currentTarget.checked)}/>
-          Autorizo compartir estas respuestas con Kira para redactar un borrador interpretativo.
+        <p>El PDF incluye puntuación, respuestas, método, fuentes, limitaciones y
+          un espacio para el análisis del profesional. Requiere revisión y firma.</p>
+        <label className={css.question}>Nombre o código de la persona evaluada
+          <input type="text" maxLength={ASSESSMENT_IDENTITY_MAX_LENGTH} value={participant}
+            onChange={e=>setParticipant(e.currentTarget.value)} placeholder="Opcional" />
         </label>
-        <button type="button" disabled={!shareConsent||scored.total===null} onClick={()=>{
-          const data=scaleAssessmentReport(spec,selected,{
-            participant,professional,context,observations,recommendations,functionalImpact,
-          },verified)
-          if(!data)return
-          onAction('Redacta un BORRADOR de informe profesional del instrumento, con secciones '
+        <label className={css.question}>Profesional evaluador
+          <input type="text" maxLength={ASSESSMENT_IDENTITY_MAX_LENGTH} value={professional}
+            onChange={e=>setProfessional(e.currentTarget.value)} placeholder="Nombre y matrícula, si corresponde" />
+        </label>
+        <label className={css.question}>Motivo de evaluación y contexto
+          <textarea rows={2} maxLength={1500} value={context}
+            onChange={e=>setContext(e.currentTarget.value)} placeholder="Motivo, entorno, fecha, contexto relevante" />
+        </label>
+        <label className={css.question}>Observaciones del profesional
+          <textarea rows={3} maxLength={2500} value={observations}
+            onChange={e=>setObservations(e.currentTarget.value)} placeholder="Observaciones objetivas; no inventar hallazgos" />
+        </label>
+        <label className={css.question}>Recomendaciones y seguimiento
+          <textarea rows={3} maxLength={2500} value={recommendations}
+            onChange={e=>setRecommendations(e.currentTarget.value)} placeholder="Plan individualizado por el profesional" />
+        </label>
+        <div className={css.actions}>
+          <button type="button" disabled={scored.total===null} onClick={exportPdf}>
+            <PhoenixUiIcon name="file" size={15}/> Generar informe PDF completo
+          </button>
+        </div>
+        {reportError&&<p role="alert" className={css.disclaimer}>{reportError}</p>}
+        {onAction&&<div className={css.actions}>
+          <label><input type="checkbox" checked={shareConsent}
+            onChange={e=>setShareConsent(e.currentTarget.checked)}/>
+            Autorizo compartir estas respuestas con Kira para redactar un borrador interpretativo.
+          </label>
+          <button type="button" disabled={!shareConsent||scored.total===null} onClick={()=>{
+            const data=scaleAssessmentReport(spec,selected,{
+              participant,professional,context,observations,recommendations,functionalImpact,
+            },verified)
+            if(!data)return
+            onAction('Redacta un BORRADOR de informe profesional del instrumento, con secciones '
             +'de método, resultados, observaciones aportadas, limitaciones, contexto, '
             +'recomendaciones no diagnósticas y referencias. No inventes entrevista, '
             +'normas, diagnósticos, pruebas ni hallazgos no consignados. Los datos '
             +'han sido autorizados por el usuario para esta solicitud: '
             +JSON.stringify(data), 'draft')
-        }}>Preparar borrador interpretativo con Kira</button>
-      </div>}
-      <p className={css.disclaimer}>Se descarga localmente al pulsar el botón.
-        No se guarda automáticamente en el expediente. La aplicación no firma informes
-        ni emite diagnósticos automáticamente.</p>
+          }}>Preparar borrador interpretativo con Kira</button>
+        </div>}
+        <p className={css.disclaimer}>
+          Se descarga localmente al pulsar el botón.
+          No se guarda automáticamente en el expediente. La aplicación no firma informes
+          ni emite diagnósticos automáticamente.
+        </p>
       </div>
     </details>
     <div className={css.actions}>

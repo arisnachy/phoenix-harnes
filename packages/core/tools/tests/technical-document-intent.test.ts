@@ -41,3 +41,33 @@ void test('quoted names accept bounded public maker syntax, never path or URL sy
     '"Acme/Devices" W-2145 manual',
   ]) assert.equal(parseNaturalTechnicalDocument(text), undefined, text)
 })
+
+void test('front product identity wins over a bounded trailing specification list and literal publisher', () => {
+  for (const text of [
+    'Intel Xeon W-2145: memoria DDR4 máxima soportada por el procesador, velocidades compatibles y soporte ECC según ark.intel.com',
+    'Intel Xeon W-2145 official specifications memory channels DDR4 max speed ECC support ark.intel.com',
+  ]) assert.deepEqual(parseNaturalTechnicalDocument(text), { namedSubject: 'Intel Xeon', model: 'W-2145', publisherHost: 'ark.intel.com' })
+  assert.deepEqual(parseNaturalTechnicalDocument('Acme Devices ZX900012-XN official specifications voltage power dimensions'),
+    { namedSubject: 'Acme Devices', model: 'ZX900012-XN' })
+  for (const text of [
+    'DDR4 max speed specifications', 'Intel Xeon W-2145: memoria DDR4',
+    'Intel Xeon W-2145 versus W-2146 official specifications memory DDR4 max speed',
+    'Intel Xeon W-2145 official specifications for W-2146 memory speed',
+    'Intel Xeon W-2145 official specifications memory speed and send email',
+    'Intel Xeon W-2145: memoria DDR4 según ark.intel.com y revisa mi correo',
+    'Intel Xeon W-2145 official specifications site:ark.intel.com',
+    'Intel Xeon W-2145 official specifications memory speed https://ark.intel.com',
+    'Intel Xeon W-2145 official specifications memory speed. No uses internet.',
+    'Intel Xeon W-2145 official specifications memory speed 127.0.0.1',
+    'Intel Xeon W-2145 official specifications memory speed /home/alice/docs',
+    'Intel Xeon W-２１４５ official specifications memory speed ark.intel.com',
+    'Intel Xeon W-2145 official specifications memory speed ark．intel．com',
+    'Intel Xeon W-２１４５ official specifications',
+    '"Acme ZX900012-XN" ZX900013-XN official specifications voltage power',
+    'Intel Xeon W-2145 official specifications memory speed publisher.corp',
+    'Intel Xeon W-2145 official specifications memory speed publisher.test',
+    'Intel Xeon W-2145 official specifications memory speed publisher.internal',
+    'Intel Xeon W-2145 official specifications memory speed publisher.example',
+    'Intel Xeon W-2145 official specifications memory speed publisher.home.arpa',
+  ]) assert.equal(parseNaturalTechnicalDocument(text), undefined, text)
+})

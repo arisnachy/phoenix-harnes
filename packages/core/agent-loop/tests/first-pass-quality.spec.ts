@@ -45,6 +45,27 @@ describe('first-pass quality without extra model turns', () => {
     expect(firstPassQualityGuidance('What is a length converter?')).not.toContain('props.unitConversion')
     expect(firstPassQualityGuidance('Crea una calculadora de IMC.')).not.toContain('props.unitConversion')
   })
+  it('directs the exact natural native conversion request to declarative JSON without HTML', () => {
+    const exact = 'Crea una interfaz inteligente interactiva dentro del chat, no una p\u00e1gina HTML ni una respuesta de texto. Quiero convertir longitudes de metros a kil\u00f3metros y cent\u00edmetros en tiempo real. Control deslizante de 0 a 250 metros, paso 1, inicial 10 metros, reiniciar y mostrar los resultados de forma exacta, no redondeada. Debe seguir funcionando sin conexi\u00f3n y sin otra llamada al modelo al mover el control. Datos ficticios. Usa los componentes nativos del chat.'
+    for (const request of [
+      exact,
+      'Crea una interfaz inteligente para convertir metros a centimetros con un deslizador, sin HTML.',
+      'Create a native interactive interface in chat to convert meters to kilometers with a slider. No HTML.',
+    ]) {
+      const guidance = firstPassQualityGuidance(request)
+      expect(guidance).toContain('native smart_form')
+      expect(guidance).toContain('generative-ui')
+      expect(guidance).toContain('props.unitConversion')
+      expect(guidance).not.toContain('do not call phoenix_canvas')
+      expect(firstPassQualityGuidance(request, true)).toContain('do not call phoenix_canvas')
+      expect(guidance).toContain('requested min, max, step and default')
+      expect(guidance).not.toContain('max:"1000"')
+    }
+    for (const request of ['Convierte 125 metros a kilometros.',
+      'Build a website with an interactive length converter and slider.',
+      'Crea un articulo sobre conversores de longitud.', 'Crea un conversor interactivo de longitud en HTML.'])
+      expect(firstPassQualityGuidance(request)).not.toContain('props.unitConversion')
+  })
   it('keeps greetings and short ordinary text tool-free', () => {
     expect(firstPassQualityGuidance('Hola, ¿cómo estás?')).toBe('')
     expect(firstPassQualityGuidance('Write a short poem about the moon.')).toBe('')

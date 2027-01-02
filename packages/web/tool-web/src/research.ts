@@ -4,7 +4,8 @@
  * No third-party endpoint, credential, or executable plugin is installed here.
  */
 import type { Context } from '@phoenix-ai/cordis'
-import { defineTool, ToolArgsError } from '@phoenix-ai/dsh-tools'
+import { defineTool, ToolArgsError, parseFrontTechnicalDocument } from '@phoenix-ai/dsh-tools'
+import { frontTechnicalLead, frontTechnicalQuery } from './technical-reference.ts'
 import { definitionSearchCode, gatherSearchQueries, hasExplicitSearchOperators, missingSearchAnchors,
   preciseSearchAnchors, prioritizeSearchLeads, requiresLiteralDefinitionQuery,
   searchConstraintNotice, searchConstraintsUnconfirmed, searchQueryVariants, technicalReferenceIntent,
@@ -260,8 +261,9 @@ export function planResearch(question: string, requestedDomain?: string, batch =
   const selectedDomain = requestedDomain === undefined || requestedDomain.trim() === ''
     ? (DOMAIN_PATTERNS.find(([, pattern]) => pattern.test(q))?.[0] ?? 'general')
     : requestedDomain.trim().toLowerCase()
+  const front = parseFrontTechnicalDocument(q)
   const targeted = definitionSearchCode(q) !== undefined || technicalReferenceIntent(q)
-  const domain = targeted && (requestedDomain === undefined || requestedDomain.trim() === ''
+  const domain = front !== undefined && selectedDomain === 'software' ? 'general' : targeted && (requestedDomain === undefined || requestedDomain.trim() === ''
     || selectedDomain === 'science' || selectedDomain === 'general') ? 'general' : selectedDomain
   if (!Object.hasOwn(RESEARCH_SOURCES, domain)) {
     throw new ToolArgsError([`unknown domain: ${domain}; use research_sources to inspect supported domains`])
@@ -269,6 +271,12 @@ export function planResearch(question: string, requestedDomain?: string, batch =
   if (hasExplicitSearchOperators(q) || requiresLiteralDefinitionQuery(q)) {
     if (batch !== 0) throw new ToolArgsError(['explicitly constrained search only has batch 0'])
     return { question: q, domain, batch, totalBatches: 1, candidates: [], queries: [q] }
+  }
+  if (front !== undefined && domain === 'general') {
+    if (batch !== 0) throw new ToolArgsError(['front technical research only has batch 0'])
+    return { question: q, domain, batch, totalBatches: 1, candidates: [], queries: [
+      frontTechnicalQuery(front, 'technical specifications'), frontTechnicalQuery(front, 'official datasheet'),
+    ] }
   }
   const catalogue = RESEARCH_SOURCES[domain] ?? []
   // Dengue surveillance must start with the official epidemiology portal, not
@@ -370,6 +378,8 @@ export async function executeResearch(
       + 'usar fuentes institucionales públicas, APIs oficiales o intervención humana autorizada. '
       + 'No tratar CAPTCHA como datos ni inventar referencias.',
   }
+  const front = plan.domain === 'general' ? parseFrontTechnicalDocument(plan.question) : undefined
+  const relevanceQuestion = front === undefined ? plan.question : frontTechnicalQuery(front, 'technical specifications')
   const seen = new Set<string>()
   const ranked: Array<{ source: WebSearchSource; score: number }> = []
   const rejected = new Set<string>()
@@ -382,7 +392,8 @@ export async function executeResearch(
       if (!source) continue
       const url = canonicalUrl(source.url)
       if (!url || seen.has(url)) continue
-      const screened = assessResearchRelevance(plan.question, { ...source, url }, plan.domain)
+      if (front !== undefined && !frontTechnicalLead(front, { ...source, url })) { rejected.add(url); continue }
+      const screened = assessResearchRelevance(relevanceQuestion, { ...source, url }, plan.domain)
       if (!screened.relevant) { rejected.add(url); continue }
       seen.add(url)
       rejected.delete(url)
@@ -390,10 +401,14 @@ export async function executeResearch(
     }
   }
   ranked.sort((a, b) => b.score - a.score)
-  const sources = preciseSearchAnchors(plan.question).length > 0
-    ? prioritizeSearchLeads(plan.question, ranked.map(row => row.source), maxResults)
-    : ranked.slice(0, maxResults).map(row => row.source)
-  const missing = missingSearchAnchors(plan.question, sources)
+  const sources = front !== undefined ? ranked.slice(0, maxResults).map(row => row.source)
+    : preciseSearchAnchors(plan.question).length > 0
+      ? prioritizeSearchLeads(plan.question, ranked.map(row => row.source), maxResults)
+      : ranked.slice(0, maxResults).map(row => row.source)
+  // The exact model and full named subject were required on each front lead.
+  // A trailing memory-generation descriptor is not a competing model anchor.
+  const missing = front === undefined ? missingSearchAnchors(plan.question, sources)
+    : sources.length === 0 ? [front.model, front.namedSubject] : []
   const dropped = ranked.length > sources.length
   const constraintNotice = searchConstraintNotice(plan.question)
   return {
