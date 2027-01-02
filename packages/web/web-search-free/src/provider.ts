@@ -266,6 +266,19 @@ function isChallengePage(html: string): boolean {
   return /<title[^>]*>\s*(?:just a moment|access denied|captcha|verify you are human)/iu.test(excerpt) || marker.test(excerpt)
 }
 
+function validWikidataLanguage(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z]{2,8}(?:-[a-z0-9]{1,8}){0,3}$/iu.test(value)
+}
+
+/** Report display language only when the API's display value equals the returned text. */
+function reportedWikidataLanguage(display: unknown, key: 'label' | 'description', text: string): string {
+  if (typeof display !== 'object' || display === null) return 'unreported'
+  const term = (display as Record<string, unknown>)[key]
+  if (typeof term !== 'object' || term === null) return 'unreported'
+  const row = term as Record<string, unknown>
+  return row.value === text && validWikidataLanguage(row.language) ? row.language.toLowerCase() : 'unreported'
+}
+
 /** Strict public entity metadata; generate citations from validated Q IDs only. */
 function parseWikidata(raw: unknown, code: string, query: string, language: string): SearchHit[] {
   if (typeof raw !== 'object' || raw === null || !('search' in raw) || !Array.isArray(raw.search)) return []
@@ -282,13 +295,20 @@ function parseWikidata(raw: unknown, code: string, query: string, language: stri
       || !safeText(row.label, 240) || !safeText(row.description, 500)
       || typeof row.match !== 'object' || row.match === null) continue
     const match = row.match as Record<string, unknown>
-    if (match.language !== language || !exact(match.text)) continue
-    const literal = match.type === 'alias' && Array.isArray(row.aliases) && row.aliases.slice(0, 16).some(exact)
-      || match.type === 'label' && exact(row.label)
-    if (!literal || !definitionContextMatches(query, row.description)) continue
+    // API display language and the matched alias language may legitimately differ.
+    // Admit only the exact corroborated alias or label plus actual context; never
+    // treat a language fallback, prefix match, or requested locale as evidence.
+    if (!validWikidataLanguage(match.language) || !exact(match.text)) continue
+    const matchType = match.type === 'alias' || match.type === 'label' ? match.type : undefined
+    const literal = matchType === 'alias' && Array.isArray(row.aliases) && row.aliases.slice(0, 16).some(exact)
+      || matchType === 'label' && exact(row.label)
+    if (!literal || matchType === undefined || !definitionContextMatches(query, row.description)) continue
+    const provenance = ' [Wikidata ' + matchType + ' language: ' + match.language.toLowerCase()
+      + '; requested display: ' + language + '; label language: ' + reportedWikidataLanguage(row.display, 'label', row.label)
+      + '; description language: ' + reportedWikidataLanguage(row.display, 'description', row.description) + '.]'
     seen.add(row.id)
     matches.push({ title: row.label, url: 'https://www.wikidata.org/wiki/' + row.id,
-      snippet: code + ': ' + row.label + ' — ' + row.description })
+      snippet: code + ': ' + row.label + ' — ' + row.description + provenance })
   }
   return matches.map(source => ({ ...source, snippet: source.snippet + (matches.length > 1
     ? ' [Ambiguous context-matched alias; other candidate(s) exist.]' : ' [Context-matched discovery lead; unverified.]') }))

@@ -164,3 +164,37 @@ test('Ordinary question punctuation and an acronym spelled NO do not require gen
   assert.deepEqual(b.sources.map(source => source.url), ['https://www.wikidata.org/wiki/Q42'])
   assert.equal(calls.length, 2)
 })
+
+test('Live API may match an English alias while displaying Spanish label and description', async () => {
+  const calls: string[] = []
+  const live = { ...rd[0], match: { type: 'alias', language: 'en', text: 'RD' }, aliases: ['RD'],
+    display: { label: { language: 'es', value: 'República Dominicana' },
+      description: { language: 'es', value: 'país de América ubicado en la región del Caribe' } } }
+  const prefix = { ...entity('Q865', 'República de China', 'país de Asia oriental', 'RDC'),
+    match: { type: 'alias', language: 'en', text: 'RDC' } }
+  const p = provider([live, prefix], calls)
+  const result = await p.search({ query: q })
+  assert.deepEqual(result.sources.map(source => source.url), ['https://www.wikidata.org/wiki/Q786'])
+  const snippet = result.sources[0]?.snippet ?? ''
+  assert.match(snippet, /alias language: en/i)
+  assert.match(snippet, /label language: es/i)
+  assert.match(snippet, /description language: es/i)
+  assert.match(snippet, /unverified/i)
+  assert.equal(calls.length, 1)
+})
+
+test('Cross-language alias needs literal corroboration and actual contextual description, not inferred language', async () => {
+  const calls: string[] = []
+  const valid = { ...entity('Q11', 'Alpha', 'país de Europa', 'AA'), match: { type: 'alias', language: 'en', text: 'AA' } }
+  const p = provider([valid,
+    { ...valid, id: 'Q12', aliases: ['AAA'] },
+    { ...valid, id: 'Q13', match: { type: 'alias', language: 'bad:<url>', text: 'AA' } },
+    { ...valid, id: 'Q14', description: 'línea celular' },
+    { ...valid, id: 'Q15', match: { type: 'label', language: 'en', text: 'AA' } }], calls)
+  const result = await p.search({ query: 'significado de AA en geografía' })
+  assert.deepEqual(result.sources.map(source => source.url), ['https://www.wikidata.org/wiki/Q11'])
+  const snippet = result.sources[0]?.snippet ?? ''
+  assert.match(snippet, /alias language: en/i)
+  assert.match(snippet, /description language: unreported/i)
+  assert.match(snippet, /unverified/i)
+})
