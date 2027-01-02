@@ -1,4 +1,5 @@
 /** High-confidence presentation-only selection of an ordinary in-chat interactive mini-app. */
+import { canvasEventBudget, isCanvasReceiptGuidance, MAX_CANVAS_RAW_EVENTS } from './canvas-receipt-window.ts'
 
 const REQUEST = new RegExp(
   String.raw`^¿?(?:(?:por favor[,\s]+|please\s+|quiero que\s+|puedes\s+|podrias\s+|me gustaria que\s+|can you\s+|could you\s+))?`
@@ -92,10 +93,14 @@ const CANVAS_REFUSAL = new RegExp(
   String.raw`\b(?:no\s+(?:quiero|deseo|prefiero)|(?:do not|don't|never)\s+(?:want|wish|prefer))\s+`
   + String.raw`(?:(?:to\s+)?(?:usar|utilizar|use|ver|see)\s+)?(?:el\s+|the\s+)?canvas\b`, 'u',
 )
+// An exact terminal network-only restriction does not deny Canvas presentation.
+// Keep every other negation check on the complete request; mixed/ambiguous objects
+// (including Internet plus Canvas) are not exempt.
+const TERMINAL_NETWORK_ONLY = /(?:^|[.!?;:\n]\s*|\b(?:y|and)\s+)(?:no uses internet|do not use (?:the )?internet)\.?$/u
 function revisionIntent(text: string): boolean {
   if (text.length === 0 || text.length > 4096) return false
   const request = text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim()
-  return !SOURCE_ONLY.test(request) && !REVISION_NEGATED.test(request) && !CANVAS_REFUSAL.test(request) && !OTHER_SURFACE.test(request)
+  return !SOURCE_ONLY.test(request) && !REVISION_NEGATED.test(request.replace(TERMINAL_NETWORK_ONLY, '')) && !CANVAS_REFUSAL.test(request) && !OTHER_SURFACE.test(request)
     && REVISION.test(request) && DESTINATION.test(request)
 }
 function eventRecord(raw: unknown): Record<string, unknown> | undefined {
@@ -124,8 +129,8 @@ export interface CanvasRevisionContext {
  * @returns true only for a bounded current human request with an unambiguous visible prior receipt.
  */
 export function contextualCanvasRevisionIntent(context: CanvasRevisionContext): boolean {
-  if (!revisionIntent(context.currentHumanText) || context.visibleSeqs.length > 8192) return false
-  const events = context.events.slice(-256).map(eventRecord)
+  if (!revisionIntent(context.currentHumanText) || context.visibleSeqs.length > MAX_CANVAS_RAW_EVENTS) return false
+  const events = context.events.slice(-MAX_CANVAS_RAW_EVENTS).map(eventRecord)
   if (events.some(event => !event || !number(event.seq))) return false
   let lastSeq = -1
   for (const event of events) { if (!event || !number(event.seq) || event.seq <= lastSeq) return false; lastSeq = event.seq }
@@ -153,6 +158,11 @@ export function contextualCanvasRevisionIntent(context: CanvasRevisionContext): 
   if (!number(priorTurn) || priorTurn + 1 !== currentTurn || ended?.turn !== priorTurn
     || eventRecord(ended.reason)?.kind !== 'completed' || events.slice(endIndex + 1, currentStart).some(event =>
     event?.type === 'turn/start' || event?.type === 'user/message' || event?.type === 'tool/result')) return false
+  if (!canvasEventBudget([
+    { events: events.slice(previousStart, endIndex + 1), turn: priorTurn },
+    { events: events.slice(endIndex + 1, currentStart) },
+    { events: events.slice(currentStart), turn: currentTurn },
+  ])) return false
   const previous = events.slice(previousStart + 1, endIndex)
   const previousHumans = previous.filter(event => event?.type === 'user/message' && eventRecord(eventRecord(event.data)?.source)?.kind === 'user')
   const human = previousHumans[0] && eventHuman(previousHumans[0])
@@ -212,5 +222,5 @@ function exactCanvasCompanion(canvas: PriorNativeArtifact, write: PriorNativeArt
   if (!Array.isArray(nested) || nested.length > 16) return false
   const markers = nested.map(eventRecord).filter(block => block?.type === 'text' && typeof block.text === 'string'
     && block.text.startsWith('Canvas receipt: '))
-  return markers.length === 1 && markers[0]?.text === `Canvas receipt: ${receipt}. Use receipt_id with purpose=mini-app to display this exact HTML in the current turn. Do not regenerate it.`
+  return markers.length === 1 && isCanvasReceiptGuidance(markers[0]?.text, receipt)
 }

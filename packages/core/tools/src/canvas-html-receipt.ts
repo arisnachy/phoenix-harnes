@@ -1,10 +1,13 @@
 /** Pure source admission candidate. No tool registration, filesystem read, HTML execution, or permission grant. */
 import { types } from 'node:util'
 import { resolveMailAttachments } from './mail-attachment.ts'
+import { canvasEventBudget, MAX_CANVAS_RAW_EVENTS } from './canvas-receipt-window.ts'
 
 const MAX_BYTES = 2 * 1024 * 1024
-const MAX_EVENTS = 8192
-const MAX_CURRENT_TURN = 256
+// Total-session raw cap remains intentional: duplicate artifact/call and
+// visibility proof currently scans the complete originating log. A future
+// indexed exact lookup must preserve those global uniqueness checks; do not
+// just pass a truncated tail when this limit is reached.
 const IDENTIFIER = /^[a-zA-Z0-9._:-]{1,160}$/u
 const SHA = /^[a-f0-9]{64}$/u
 const MIME = 'text/html'
@@ -80,7 +83,7 @@ function candidate(snapshot: CanvasReceiptSnapshot, callId: string, artifactId: 
   const p = snapshot.proof
   if (!exactTrue(snapshot.active) || !exactFalse(snapshot.aborted) || !safeId(snapshot.sessionId) || !safeId(snapshot.agentId)
     || !safeId(snapshot.destinationCallId) || snapshot.destinationCallId === callId || typeof snapshot.destinationToken !== 'symbol'
-    || !seq(snapshot.turn) || !seq(snapshot.firstLiveSeq) || !seq(snapshot.destinationSeq) || snapshot.events.length > MAX_EVENTS
+    || !seq(snapshot.turn) || !seq(snapshot.firstLiveSeq) || !seq(snapshot.destinationSeq) || snapshot.events.length > MAX_CANVAS_RAW_EVENTS
     || !p || !Object.isFrozen(p) || !exactTrue(p.nativeWrite) || !exactFalse(p.sourceAborted)
     || p.sessionId !== snapshot.sessionId || p.agentId !== snapshot.agentId
     || p.turn !== snapshot.turn || p.sourceCallId !== callId || p.artifactId !== artifactId || typeof p.sourceToken !== 'symbol'
@@ -95,7 +98,8 @@ function candidate(snapshot: CanvasReceiptSnapshot, callId: string, artifactId: 
   }
   const start = events.findLastIndex(event => event?.type === 'turn/start'), first = events[start], latest = events.at(-1)
   const current = events.slice(start)
-  if (!first || !seq(first.seq) || first.seq < snapshot.firstLiveSeq || first.seq >= p.sourceCallSeq || current.length > MAX_CURRENT_TURN
+  if (!first || !seq(first.seq) || first.seq < snapshot.firstLiveSeq || first.seq >= p.sourceCallSeq
+    || !canvasEventBudget([{ events: current, turn: snapshot.turn }])
     || record(first.data)?.turn !== snapshot.turn || latest?.seq !== snapshot.destinationSeq || latest.type !== 'tool/call'
     || current.some(event => event?.type === 'turn/end' || (event?.type === 'user/message' && seq(event.seq) && event.seq > p.sourceCallSeq))) return fail()
   const calls = events.filter(event => event?.type === 'tool/call' && record(event.data)?.callId === callId)

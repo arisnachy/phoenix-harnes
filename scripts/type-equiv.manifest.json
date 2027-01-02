@@ -1397,6 +1397,16 @@
     },
     {
       "doc": "docs/subsystems/web.md",
+      "symbol": "ManufacturerLookupRequest",
+      "source": "packages/web/web/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/web.md",
+      "symbol": "ManufacturerLookupResult",
+      "source": "packages/web/web/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/web.md",
       "symbol": "WebFetchRequest",
       "source": "packages/web/web/src/types.ts"
     },

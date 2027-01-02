@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runBrowserFormWorkflow } from '../src/form-workflow.ts'
 
+const hitDescriptor = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
+afterEach(() => {
+  if (hitDescriptor) Object.defineProperty(document, 'elementFromPoint', hitDescriptor)
+  else Reflect.deleteProperty(document, 'elementFromPoint')
+})
 beforeEach(() => {
   document.body.innerHTML = `
     <form id="survey">
@@ -47,7 +52,10 @@ describe('one-call form workflow', () => {
       document.querySelector('#receipt')!.textContent = 'Submission confirmed. Maths'
     })
     document.querySelector('form')!.addEventListener('submit', submit)
-    document.querySelector('.suggestion')!.addEventListener('click', () => {
+    const suggestion = document.querySelector('.suggestion')!
+    vi.spyOn(suggestion, 'getBoundingClientRect').mockReturnValue(new DOMRect(80, 50, 100, 30))
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => suggestion })
+    suggestion.addEventListener('click', () => {
       document.querySelector('.chosen')!.innerHTML = '<span class="chip">Maths</span>'
     })
     const operation = vi.fn(evaluate)
@@ -63,7 +71,7 @@ describe('one-call form workflow', () => {
       ],
       submit: { selector: '#survey', confirmation: true },
       expectedReceiptText: 'Submission confirmed',
-    }, operation, instantPause)
+    }, operation, instantPause, window.location.href)
     expect(result).toMatchObject({
       ok: true, stage: 'receipt', actionsCompleted: 3,
       checksPassed: 2, submitted: true, receiptConfirmed: true,
@@ -71,6 +79,28 @@ describe('one-call form workflow', () => {
     expect(submit).toHaveBeenCalledTimes(1)
     // Two phases, one verification, one submit and one receipt: no model callbacks.
     expect(operation).toHaveBeenCalledTimes(5)
+  })
+  it('refuses a click phase after an earlier reactive phase changes the observed route', async () => {
+    const observed = window.location.href
+    const input = document.querySelector<HTMLInputElement>('#subject')!
+    const suggestion = document.querySelector('.suggestion')!
+    const clicked = vi.fn()
+    const submitted = vi.fn((event: Event) => { event.preventDefault() })
+    suggestion.addEventListener('click', clicked)
+    document.querySelector('form')!.addEventListener('submit', submitted)
+    input.addEventListener('change', () => { window.history.pushState(null, '', '/different-form') })
+    try {
+      const result = await runBrowserFormWorkflow({
+        phases: [[{ operation: 'fill', name: 'subject', value: 'Maths' }],
+          [{ operation: 'click', selector: '.suggestion', text: 'Maths' }]],
+        checks: [{ operation: 'verify', selector: '.chosen', value: 'Maths' }],
+        submit: { selector: '#survey', confirmation: true },
+      }, evaluate, instantPause, observed)
+      expect(result).toMatchObject({ ok: false, stage: 'actions', phase: 2, actionsCompleted: 1,
+        submitted: false, reason: 'CLICK_DOCUMENT_CHANGED' })
+      expect(clicked).not.toHaveBeenCalled()
+      expect(submitted).not.toHaveBeenCalled()
+    } finally { window.history.replaceState(null, '', observed) }
   })
   it('does not submit when an autocomplete is only a typed draft', async () => {
     const submit = vi.fn((event: Event) => { event.preventDefault() })

@@ -179,7 +179,7 @@ function browserExecutable(): string {
 }
 
 /** One CDP target with metadata used to choose an exact page tab. */
-export type BrowserTab = { id: string; title: string; url: string; webSocketDebuggerUrl?: string; type?: string }
+export type BrowserTab = { id: string; title: string; url: string; webSocketDebuggerUrl?: string; type?: string; actionTargetSelection?: 'explicit_required' }
 
 /** Endpoint and page list observed together for one browser operation. */
 export type BrowserTabSnapshot = { endpoint: string; tabs: BrowserTab[] }
@@ -203,6 +203,45 @@ export function chooseTab(available: readonly BrowserTab[], explicitId?: string,
   const tab = preferred ?? available[0]
   if (!tab) throw new Error('El navegador no tiene pestañas web disponibles')
   return tab
+}
+
+/** Resolve an exact mutating target. Never silently substitute another tab.
+ * @param available - Current scoped CDP snapshot.
+ * @param explicitId - Explicitly selected tab, if provided.
+ * @param preferredId - Previously selected target, including stale values.
+ * @returns The unique exact target, or the sole tab when no preference exists.
+ */
+export function chooseActionTab(available: readonly BrowserTab[], explicitId?: string, preferredId?: string): BrowserTab {
+  const intended = explicitId ?? preferredId
+  if (intended !== undefined) {
+    const matches = available.filter(candidate => candidate.id === intended)
+    if (matches.length !== 1 || !matches[0]) throw new Error('ACTION_TAB_STALE_OR_AMBIGUOUS: inspecciona y elige tabId antes de actuar.')
+    return matches[0]
+  }
+  if (available.length !== 1 || !available[0]) throw new Error('ACTION_TAB_REQUIRED: elige una pestaña exacta antes de actuar.')
+  return available[0]
+}
+
+/** Select an observed tab without letting an implicit read change action authority.
+ * @param available - Current scoped CDP snapshot.
+ * @param explicitId - Explicitly selected tab.
+ * @param preferredId - Persisted selection, even if it no longer exists.
+ * @param mode - Passive observation, exact action, or deliberate navigation.
+ * @returns Observed tab and whether the selection may be persisted.
+ */
+export function resolveTabSelection(
+  available: readonly BrowserTab[],
+  explicitId?: string,
+  preferredId?: string,
+  mode: 'read' | 'action' | 'navigation' = 'read',
+): { tab: BrowserTab; remember: boolean } {
+  if (mode === 'action') return { tab: chooseActionTab(available, explicitId, preferredId), remember: true }
+  const tab = chooseTab(available, explicitId, preferredId)
+  const unique = available.filter(candidate => candidate.id === tab.id).length === 1
+  const remember = unique && (mode === 'navigation' || explicitId !== undefined
+    || (preferredId !== undefined && tab.id === preferredId && available.filter(candidate => candidate.id === preferredId).length === 1)
+    || (preferredId === undefined && available.length === 1))
+  return { tab: remember ? tab : { ...tab, actionTargetSelection: 'explicit_required' }, remember }
 }
 
 async function json<T>(url: string): Promise<T> {
@@ -376,29 +415,54 @@ async function newBrowserTab(url: string, sessionId?: string, resolvedEndpoint?:
   if (!result.ok) throw new Error('No se pudo abrir una pestaña Chromium nueva: HTTP ' + String(result.status))
   const tab = await result.json() as BrowserTab
   if (!tab.id || !tab.webSocketDebuggerUrl) throw new Error('Chrome no devolvió un identificador válido')
-  if (sessionId === undefined) announceSession(base, tab.id)
+  if (sessionId === undefined) { lastSharedTabId = tab.id; announceSession(base, tab.id) }
   else { selectedChatTabs.set(sessionId, tab.id); announceChatTab(sessionId, tab.id) }
   return tab
 }
 const selectedChatTabs = new Map<string, string>()
+let lastSharedTabId: string | undefined
+function currentPreferredTab(sessionId?: string): string | undefined {
+  if (sessionId === undefined) return sharedSession()?.selectedTabId ?? lastSharedTabId
+  const remembered = selectedChatTabs.get(sessionId)
+  if (remembered !== undefined) return remembered
+  try { return chatBrowserSession(sessionId).selectedTabId } catch { return undefined }
+}
 
 async function selectedTab(
   id?: string,
   sessionId?: string,
   snapshot?: BrowserTabSnapshot,
+  mode: 'read' | 'action' | 'navigation' = 'read',
 ): Promise<BrowserTab> {
+  // Endpoint recovery may recreate the browser descriptor. Capture the
+  // existing preference before that await so stale targets cannot disappear.
+  const previous = currentPreferredTab(sessionId)
+  if (previous !== undefined) {
+    if (sessionId === undefined) lastSharedTabId = previous
+    else selectedChatTabs.set(sessionId, previous)
+  }
   const resolved = snapshot ?? await loadTabSnapshot(sessionId)
   const available = resolved.tabs
-  const preferred = sessionId === undefined ? sharedSession()?.selectedTabId
-    : selectedChatTabs.get(sessionId) ?? chatBrowserSession(sessionId).selectedTabId
+  const preferred = currentPreferredTab(sessionId) ?? previous
   if (sessionId !== undefined && id === undefined && preferred === undefined && available.length > 1) {
     throw new Error('Indica tabId para seleccionar la pestaña de esta conversación sin confundir trabajos.')
   }
-  const tab = chooseTab(available, id, preferred)
+  const { tab, remember } = resolveTabSelection(available, id, preferred, mode)
   if (!tab.webSocketDebuggerUrl) throw new Error('La pestaña no ofrece una conexión CDP')
-  if (sessionId === undefined) announceSession(resolved.endpoint, tab.id)
-  else { selectedChatTabs.set(sessionId, tab.id); announceChatTab(sessionId, tab.id) }
+  if (remember) {
+    if (sessionId === undefined) { lastSharedTabId = tab.id; announceSession(resolved.endpoint, tab.id) }
+    else { selectedChatTabs.set(sessionId, tab.id); announceChatTab(sessionId, tab.id) }
+  } else if (preferred !== undefined) {
+    // Preserve the known old target in memory even when an endpoint restart
+    // removed its descriptor. A later action must still choose explicitly.
+    if (sessionId === undefined) lastSharedTabId = preferred
+    else selectedChatTabs.set(sessionId, preferred)
+  }
   return tab
+}
+
+async function selectedActionTab(id?: string, sessionId?: string): Promise<BrowserTab> {
+  return await selectedTab(id, sessionId, undefined, 'action')
 }
 
 /**
@@ -418,7 +482,7 @@ async function openConversationPage(url: string, tabId?: string, sessionId?: str
   // empty tab is safe to reuse for a first navigation.
   const only = snapshot.tabs.length === 1 ? snapshot.tabs[0] : undefined
   const target = sessionId && only?.url === 'about:blank' ? only.id : tabId
-  const tab = await selectedTab(target, sessionId, snapshot)
+  const tab = await selectedTab(target, sessionId, snapshot, 'navigation')
   const navigation = await cdp<{ errorText?: string }>(tab, 'Page.navigate', { url })
   if (navigation.errorText) throw new Error('Chrome rechazó la navegación: ' + navigation.errorText)
   return tab
@@ -651,7 +715,7 @@ server.registerTool('read_page', {
   )
   const page = JSON.parse(String(value)) as { title: string; url: string; text: string }
   if (expectedUrl && page.url !== expectedUrl) throw new Error('La página cambió durante la lectura.')
-  return { content: [{ type: 'text', text: JSON.stringify({ ...page, text: page.text.slice(0, maxChars), credentialState, credentialHint: browserVaultHint(credentialState) }, null, 2) }] }
+  return { content: [{ type: 'text', text: JSON.stringify({ ...page, tabId: tab.id, ...(tab.actionTargetSelection ? { actionTargetSelection: tab.actionTargetSelection } : {}), text: page.text.slice(0, maxChars), credentialState, credentialHint: browserVaultHint(credentialState) }, null, 2) }] }
 })
 
 server.registerTool('diagnose_page', {
@@ -677,6 +741,7 @@ server.registerTool('diagnose_page', {
   const status = classifySiteHealth(sample)
   return { content: [{ type: 'text', text: JSON.stringify({
     tabId: tab.id,
+    ...(tab.actionTargetSelection ? { actionTargetSelection: tab.actionTargetSelection } : {}),
     status,
     evidence: sample,
     next: nextSiteRecoveryStep(status),
@@ -716,7 +781,9 @@ server.registerTool('inspect_page', {
     iframeInspectionNote: 'Los controles del sitio superior, incluidos menú y cuenta, son visibles. El contenido de iframes externos no está demostrado desde este DOM: utiliza screenshot para evidencia visual; no afirmes que leíste controles internos no accesibles.',
   } : {}
   const observedWithFrames = result?.ok
-    ? { ...result, ...frameContext, credentialState, credentialHint: browserVaultHint(credentialState) }
+    ? { ...result, ...frameContext, tabId: tab.id,
+      ...(tab.actionTargetSelection ? { actionTargetSelection: tab.actionTargetSelection } : {}),
+      credentialState, credentialHint: browserVaultHint(credentialState) }
     : observed
   // Hints do not supply values and cannot stand in for the current DOM.
   if (!layout || !result?.ok || !Array.isArray(result.controls)) return formatBrowserResult(observedWithFrames)
@@ -772,14 +839,14 @@ server.registerTool('complete_form', {
   },
 }, async ({ tabId, phases, checks, submit, expectedReceiptText, sessionId }) => {
   ensureBrowserActionPermission()
-  const tab = await selectedTab(tabId, sessionId)
+  const tab = await selectedActionTab(tabId, sessionId)
   const workflow = {
     phases: phases as BrowserInteraction[][],
     checks: checks as BrowserInteraction[],
     ...(submit ? { submit } : {}),
     ...(expectedReceiptText ? { expectedReceiptText } : {}),
   }
-  const result = await runBrowserFormWorkflow(workflow, expression => evaluateAction(tab, expression, sessionId))
+  const result = await runBrowserFormWorkflow(workflow, expression => evaluateAction(tab, expression, sessionId), undefined, tab.url)
   if (result.ok && (result.stage === 'verified'
     || (result.stage === 'receipt' && result.receiptConfirmed))) {
     // Only proven verification promotes reusable, secret-free locator hints.
@@ -796,8 +863,8 @@ server.registerTool('fill_form', {
   inputSchema: { tabId: z.string().optional(), sessionId: z.string().optional(), fields: z.array(fieldAction).min(1).max(30) },
 }, async ({ tabId, fields, sessionId }) => {
   ensureBrowserActionPermission()
-  const tab = await selectedTab(tabId, sessionId)
-  const result = await evaluateAction(tab, browserBatchExpression(fields as BrowserInteraction[]), sessionId)
+  const tab = await selectedActionTab(tabId, sessionId)
+  const result = await evaluateAction(tab, browserBatchExpression(fields, tab.url), sessionId)
   if ((result as { ok?: boolean } | undefined)?.ok === true) {
     const hints = sanitizeFormLayout(
       [fields as BrowserInteraction[]],
@@ -851,7 +918,7 @@ server.registerTool('fill_learned_form', {
   },
 }, async ({ tabId, fields, sessionId }) => {
   ensureBrowserActionPermission()
-  const tab = await selectedTab(tabId, sessionId)
+  const tab = await selectedActionTab(tabId, sessionId)
   const layout = await recallVerifiedFormLayout(tab.url)
   if (!layout) return formatBrowserResult({
     ok: false, reason: 'NO_VERIFIED_LAYOUT',
@@ -885,7 +952,7 @@ server.registerTool('fill_learned_form', {
     ok: false, reason: 'LEARNED_LAYOUT_STALE',
     next: 'Un localizador guardado ya no coincide con un control único y editable; inspecciona el DOM antes de escribir.',
   })
-  const result = await runBrowserFormWorkflow(workflow, expression => evaluateAction(tab, expression, sessionId))
+  const result = await runBrowserFormWorkflow(workflow, expression => evaluateAction(tab, expression, sessionId), undefined, tab.url)
   return formatBrowserResult(result)
 })
 
@@ -896,8 +963,8 @@ server.registerTool('interact', {
     value: z.string().max(4096).optional(), checked: z.boolean().optional() },
 }, async ({ tabId, sessionId, ...input }) => {
   ensureBrowserActionPermission()
-  const tab = await selectedTab(tabId, sessionId)
-  return formatBrowserResult(await evaluateAction(tab, browserInteractionExpression(input as BrowserInteraction), sessionId))
+  const tab = await selectedActionTab(tabId, sessionId)
+  return formatBrowserResult(await evaluateAction(tab, browserInteractionExpression(input, tab.url), sessionId))
 })
 
 server.registerTool('submit_form', {
@@ -907,7 +974,7 @@ server.registerTool('submit_form', {
 }, async ({ tabId, confirmation, sessionId, ...target }) => {
   ensureBrowserActionPermission()
   if (!confirmation) throw new Error('Se requiere confirmación del usuario para enviar el formulario.')
-  const tab = await selectedTab(tabId, sessionId)
+  const tab = await selectedActionTab(tabId, sessionId)
   return formatBrowserResult(await evaluate(tab, browserInteractionExpression({ ...target, operation: 'submit' })))
 })
 
@@ -1049,7 +1116,7 @@ server.registerTool('youtube_video_listen', {
   },
 }, async ({ url, tabId, startSeconds, durationSeconds, sessionId }) => {
   ensureBrowserActionPermission()
-  const tab = url === undefined ? await selectedTab(tabId, sessionId) : await newBrowserTab(youtubeWatchUrl(url), sessionId)
+  const tab = url === undefined ? await selectedActionTab(tabId, sessionId) : await newBrowserTab(youtubeWatchUrl(url), sessionId)
   const expected = youtubeWatchUrl(url ?? tab.url)
   let verified = false
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -1145,7 +1212,8 @@ server.registerTool('youtube_video_inspect', {
     ensureBrowserActionPermission()
     tab = await newBrowserTab(expectedVideoUrl, sessionId)
   } else {
-    tab = await selectedTab(tabId, sessionId)
+    tab = actionsAllowed() && (frames > 0 || audioSeconds >= 3)
+      ? await selectedActionTab(tabId, sessionId) : await selectedTab(tabId, sessionId)
     expectedVideoUrl = youtubeWatchUrl(tab.url)
   }
 
@@ -1259,7 +1327,7 @@ server.registerTool('mouse_action', {
     deltaY: z.number().min(-1500).max(1500).optional() },
 }, async ({ tabId, action, x, y, deltaY, sessionId }) => {
   ensureBrowserActionPermission()
-  const tab = await selectedTab(tabId, sessionId)
+  const tab = await selectedActionTab(tabId, sessionId)
   if (action === 'scroll') {
     await cdp(tab, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: deltaY ?? 480 })
   } else {
@@ -1360,7 +1428,7 @@ server.registerTool('press_key', {
       next: 'Corrige el formato de key o utiliza inspect_page e interact para un control DOM real.',
     }) }] }
   }
-  const tab = await selectedTab(tabId, sessionId)
+  const tab = await selectedActionTab(tabId, sessionId)
   const params = {
     key: normalized.key, code: normalized.code, modifiers: normalized.modifiers,
     windowsVirtualKeyCode: normalized.virtualKeyCode, nativeVirtualKeyCode: normalized.virtualKeyCode,
@@ -1379,7 +1447,7 @@ server.registerTool('type_text', {
   inputSchema: { tabId: z.string().optional(), sessionId: z.string().optional(), text: z.string().max(4096) },
 }, async ({ tabId, text, sessionId }) => {
   ensureBrowserActionPermission()
-  const tab = await selectedTab(tabId, sessionId)
+  const tab = await selectedActionTab(tabId, sessionId)
   const focused = await evaluate(tab, 'Boolean(document.activeElement && (document.activeElement.matches("input:not([type=hidden]):not([disabled]):not([readonly]),textarea:not([disabled]):not([readonly]),[contenteditable=true]")))')
   if (focused !== true) throw new Error('No hay campo editable enfocado en Chromium. Usa inspect_page e interact primero.')
   await cdp(tab, 'Input.insertText', { text })
@@ -1387,14 +1455,12 @@ server.registerTool('type_text', {
 })
 
 server.registerTool('click_text', {
-  description: 'Hace clic en un elemento cuyo texto coincide cuando la política de permisos del navegador permite acciones.',
-  inputSchema: { text: z.string().min(1), tabId: z.string().optional(), sessionId: z.string().optional() },
+  description: 'Hace clic una sola vez en un control visible y accionable con texto exacto y único. No envía formularios ni confirma el resultado de la aplicación; verifica después. Si la coincidencia es ambigua o está cubierta, inspecciona antes de elegir.',
+  inputSchema: { text: z.string().trim().min(1).max(150), tabId: z.string().optional(), sessionId: z.string().optional() },
 }, async ({ text, tabId, sessionId }) => {
-  if (!actionsAllowed()) throw new Error('Acción bloqueada por la política de permisos del navegador (modo read-only o PHOENIX_BROWSER_ALLOW_ACTIONS=false).')
-  const tab = await selectedTab(tabId, sessionId)
-  const escaped = JSON.stringify(text)
-  const result = await evaluate(tab, `(() => { const wanted=${escaped}; const el=[...document.querySelectorAll('button,a,[role="button"],input[type="submit"]')].find(e => (e.innerText || e.value || '').trim().includes(wanted)); if (!el) return 'No encontrado'; if (el.type === 'submit') return 'Usa submit_form con confirmación explícita'; el.click(); return 'Clic realizado'; })()`)
-  return { content: [{ type: 'text', text: String(result) }] }
+  ensureBrowserActionPermission()
+  const tab = await selectedActionTab(tabId, sessionId)
+  return formatBrowserResult(await evaluateAction(tab, browserInteractionExpression({ operation: 'click', text }, tab.url), sessionId))
 })
 
 /** Start the local stdio MCP connector. */

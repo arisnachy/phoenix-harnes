@@ -79,3 +79,36 @@ test('rejects duplicate artifact IDs/calls, errors, unsafe binary or overlimit a
     assert.throws(() => resolveCanvasHtmlSource(bad.request, () => bad.snapshot))
   }
 })
+
+test('stream deltas do not consume the 256 semantic event budget; raw bound and authority remain', () => {
+  const f = fixture()
+  const withEvents = (count, delta, envelope = {}) => {
+    const extras = Array.from({ length: count }, (_, index) => ({ seq: 5 + index, time: 1000 + index, type: 'assistant/chunk',
+      data: delta(index), ...envelope }))
+    const target = { ...f.snapshot.events.at(-1), seq: 5 + count }
+    return { ...f.snapshot, events: [...f.snapshot.events.slice(0, -1), ...extras, target], destinationSeq: target.seq }
+  }
+  const validDelta = () => ({ turn: 1, step: 2, chunk: { type: 'text-delta', index: 0, text: 'x' } })
+  const read = snapshot => resolveCanvasHtmlSource(f.request, () => snapshot)
+  const streamed = withEvents(420, validDelta)
+  assert.equal(read(streamed).sha256, sha(exactHtml))
+  assert.equal(read(withEvents(8188, validDelta)).html, exactHtml)
+  assert.throws(() => read(withEvents(8189, validDelta)), /CANVAS_HTML_RECEIPT_UNVERIFIABLE/u)
+  for (const bad of [
+    () => ({ turn: 1, step: 2, chunk: { type: 'usage', usage: { inputTokens: 1, outputTokens: 1 } } }),
+    () => ({ ...validDelta(), turn: 2 }),
+    () => ({ ...validDelta(), step: 0 }),
+    () => ({ ...validDelta(), extra: 'unexpected' }),
+    () => ({ ...validDelta(), chunk: { ...validDelta().chunk, extra: 'unexpected' } }),
+    () => ({ ...validDelta(), chunk: { type: 'tool-call-delta', index: 0, id: 'c', argumentsDelta: 'x', name: undefined } }),
+    () => ({ turn: 1, step: 2, chunk: { type: 'tool-call-delta', index: 0, argumentsDelta: 'x' } }),
+  ]) assert.throws(() => read(withEvents(253, bad)), /CANVAS_HTML_RECEIPT_UNVERIFIABLE/u)
+  assert.throws(() => read(withEvents(253, validDelta, { extra: true })), /CANVAS_HTML_RECEIPT_UNVERIFIABLE/u)
+  assert.throws(() => read(withEvents(253, validDelta, { time: 0.5 })), /CANVAS_HTML_RECEIPT_UNVERIFIABLE/u)
+  const mixed = withEvents(252, () => ({ turn: 1, step: 2, chunk: { type: 'usage', usage: { inputTokens: 1, outputTokens: 1 } } }))
+  assert.equal(read(mixed).html, exactHtml)
+  const steered = { ...streamed, events: streamed.events.map((event, index) => index === 100
+    ? { seq: event.seq, type: 'user/message', data: { source: { kind: 'user' } } } : event) }
+  assert.throws(() => read(steered), /CANVAS_HTML_RECEIPT_UNVERIFIABLE/u)
+  assert.throws(() => read({ ...streamed, active: false }), /CANVAS_HTML_RECEIPT_UNVERIFIABLE/u)
+})

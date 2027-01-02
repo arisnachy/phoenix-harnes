@@ -1,4 +1,7 @@
 import { CanvasReceiptAuthority } from './canvas-receipt-authority.ts'
+import { canvasReceiptGuidance } from './canvas-receipt-window.ts'
+import { environmentStartingTools, environmentProbeDenied } from './environment-awareness.ts'
+export type { EnvironmentObservation } from './environment-awareness.ts'
 import { recentCapabilityReceipt, recentSessionNumericTools } from './local-capability-history.js'
 /**
  * Tool registry, model presentation modes, and pre/guard/around/post/result
@@ -72,6 +75,8 @@ const SDK_RENDERERS: Record<string, (schemas: ToolSdkSchema[]) => string> = {
 
 const NATIVE_IMAGE_GENERATION_TOOL = 'image_generation'
 const LOCAL_VIDEO_TOOL = 'local_video_generation'
+const HARDWARE_DETAIL_TOOL = 'system_hardware_inspect'
+const HOST_ENVIRONMENT_TOOL = 'system_environment_inspect'
 const LOCAL_EXPERT_TOOLS = new Set(['local_expert_status','local_ecg_expert','local_ecg_image_expert','local_anatomy_segmentation','local_music_generation'])
 /** High-confidence first offer; semantic tool discovery remains available for other wording. */
 function localExpertOffers(text:string|undefined,attachments?:LocalExpertAttachmentHints):string[]{
@@ -865,7 +870,7 @@ function localInitialCapability(text: string, events: NonNullable<Partial<Agent>
   const personal = compoundPersonalCapabilities(query) ?? localDeviceInitialCapabilities(query)
     ?? personalAssistantInitialCapabilities(text, query)
   if (personal !== undefined) return personal
-  const result: string[] = []
+  const result: string[] = [...environmentStartingTools(text)]
   if (localPythonExecutionIntent(text)) result.push('pwsh', 'bash')
   // Explicit Live Delivery activation offers only the native lifecycle and Goal entry.
   // Ordinary mentions, questions and negations never seed a persistent mission.
@@ -930,8 +935,8 @@ function localInitialCapability(text: string, events: NonNullable<Partial<Agent>
     && /\b(?:noticias|titulares|news|headlines|resumen|resume|summari[sz]e|pagina web|sitio web|website|internet)\b/u.test(query)) {
     result.push(...(/https?:\/\//u.test(query) ? ['web_fetch', 'web_search'] : ['web_search', 'web_fetch']))
   }
-  if (/\b(?:hardware|cpu|gpu|ram|procesos?|processes|recursos del sistema)\b/u.test(query)) {
-    result.push('system_environment_inspect')
+  if (!environmentProbeDenied(text) && /\b(?:hardware|cpu|gpu|ram|procesos?|processes|recursos del sistema)\b/u.test(query)) {
+    result.push(HOST_ENVIRONMENT_TOOL)
   }
   if (/\b(?:que|cuales|what|which)\b/u.test(query)
     && /\b(?:phoenix|herramientas?|capacidades?|tools|capabilities)\b/u.test(query)
@@ -2039,6 +2044,7 @@ export class ToolRuntime extends Service {
   // the ordinary scoped tool registry remains authoritative.
   private readonly semanticMedia = new WeakMap<ScopeKey,Set<string>>()
   private readonly actualHumanText = new WeakMap<ScopeKey,string>()
+  private readonly hardwareHumanClaim = new WeakSet<ScopeKey>()
 
   private imageIntent(scope: ScopeKey | undefined, text: string): boolean {
     if (scopedMediaExclusions(localDiscoveryText(text), 'image').forbidden) return false
@@ -2102,6 +2108,7 @@ export class ToolRuntime extends Service {
     ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
       if (explicitlyRequestsImageGeneration(message)) this.nativeImageFirst.add(agent)
       else if (message.source.kind === 'user') this.nativeImageFirst.delete(agent)
+      this.hardwareHumanClaim.delete(agent)
       if (message.source.kind !== 'user') {
         if (message.source.kind === 'plugin' && message.source.plugin === 'agent-loop'
           && this.lastHumanClaimTurn.get(agent) !== turn
@@ -2119,6 +2126,7 @@ export class ToolRuntime extends Service {
         .flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
       const query = localDiscoveryText(text)
       this.actualHumanText.set(agent,text)
+      if (environmentStartingTools(text).includes(HARDWARE_DETAIL_TOOL)) this.hardwareHumanClaim.add(agent)
       this.semanticMedia.delete(agent)
       this.videoContinuation.delete(agent)
       this.nativeVideoResume.delete(agent)
@@ -2259,6 +2267,7 @@ export class ToolRuntime extends Service {
         this.canvasReceipts.clear(agent)
         this.nativeImageFirst.delete(agent)
         this.actualHumanText.delete(agent)
+        this.hardwareHumanClaim.delete(agent)
         this.semanticMedia.delete(agent)
         this.imageCorrection.delete(agent)
         this.localHumanText.delete(agent)
@@ -3616,6 +3625,13 @@ export class ToolRuntime extends Service {
         visible.set(name, definition)
       }
     }
+    // Detailed hardware is a narrower capability of environment inspection.
+    // A scope's own registration must not revive either explicit inherited deny.
+    if (!visible.has(HOST_ENVIRONMENT_TOOL) || layers.some(layer =>
+      !layer.admits(HOST_ENVIRONMENT_TOOL) || !layer.admits(HARDWARE_DETAIL_TOOL)
+      || !layer.admitsGlobal(HOST_ENVIRONMENT_TOOL) || !layer.admitsGlobal(HARDWARE_DETAIL_TOOL))) {
+      visible.delete(HARDWARE_DETAIL_TOOL)
+    }
     // Presentation infrastructure is resolved last and outside capability
     // filtering. Registration rejects this reserved name, so the insertion is
     // an invariant assertion as well as protection against future layer
@@ -3669,6 +3685,10 @@ export class ToolRuntime extends Service {
     const view = this.view(scope)
     const tool = view.visible.get(name)
     if (tool === undefined) return undefined
+    if (name === HARDWARE_DETAIL_TOOL && (scope === undefined || !this.hardwareHumanClaim.has(scope)
+      || !this.ctx.get('agents')?.roots().some(agent => agent === scope && agent.status === 'running'))) return undefined
+    const human = scope === undefined ? undefined : this.actualHumanText.get(scope)
+    if (name === HOST_ENVIRONMENT_TOOL && human !== undefined && environmentProbeDenied(human)) return undefined
     const currentText = scope === undefined ? undefined : this.localHumanText.get(scope)
     if (localDiscovery(scope) && unapprovedMediaAlternative(name, currentText, view.visible)) return undefined
     if (name === LOCAL_VIDEO_TOOL && !this.videoIntent(scope, currentText)) return undefined
@@ -4102,6 +4122,10 @@ export class ToolRuntime extends Service {
         try { this.canvasReceipts.begin(exec) } catch { this.canvasReceipts.discard(exec) }
       }
       const returned = await tool.execute(exec.arguments, exec)
+      if (exec.name === HARDWARE_DETAIL_TOOL &&
+        this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, this.wasWireOffered(exec)) !== tool) {
+        throw new ToolNotFoundError(exec.name)
+      }
       const result = this.createSuccessResult(exec, tool, returned)
       return isAborted(signal)
         ? toolAbortedResult(result)
@@ -4203,8 +4227,7 @@ export class ToolRuntime extends Service {
           this.canvasReceiptLive(pending.agent, pending.session, pending.definition, pending.turn))
         if (receipt !== undefined && !finalResult.isError) {
           finalResult = this.materializeFinalResult({ ...finalResult, content: [...finalResult.content,
-            { type: 'text', text: `Canvas receipt: ${receipt}. Use receipt_id with purpose=mini-app to display this exact HTML in the current turn.`
-              + ' Do not regenerate it.' }] })
+            { type: 'text', text: canvasReceiptGuidance(receipt) }] })
         }
       } catch {
         this.canvasReceipts.discard(exec)

@@ -492,6 +492,8 @@ describe('tool-web registration', () => {
     expect(text).toContain('Use web_search for current information with 1–' + String(WEB_SEARCH_MAX_QUERIES)
       + ' focused queries (one is normally enough).')
     expect(text).toContain('Search results and snippets are leads, not proof.')
+    expect(text).toContain('For an exact part number and named manufacturer that web_search cannot find')
+    expect(text).toContain('Family-level or not_checked PDF leads are not specification evidence.')
     expect(text).toContain('using web_fetch, prioritizing primary and independent evidence.')
     expect(text).toContain('Use the web_fetch tool to retrieve the content of a specific HTTP(S) URL')
     await fiber.dispose()

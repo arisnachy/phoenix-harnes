@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import * as intent from '../src/interactive-mini-app.ts'
+import { canvasReceiptGuidance } from '../src/canvas-receipt-window.ts'
 
 const request = 'La prueba funcional de tu interfaz pasó. Corrige tu interfaz y entrega directamente la nueva versión funcional en Canvas.'
 const prior = 'Crea un simulador interactivo de un péndulo con controles.'
@@ -35,6 +36,24 @@ export function registerCanvasRevisionCases(test) {
       assert.equal(select(fixture(current)),false,current)
     assert.equal(select(fixture(request,'Crea un flujograma interactivo.')),false)
     assert.equal(select(fixture(request,'Haz un website de simulación.')),false)
+  })
+  test('a terminal network-only restriction is not a Canvas refusal, but mixed restrictions remain conservative',()=>{
+    for(const current of [
+      'Mejora esta misma interfaz de temperatura que acabas de mostrar en Canvas. Actualiza directamente la interfaz dentro de Canvas. No escribas ni modifiques archivos y no uses Internet.',
+      'Improve this same temperature interface in Canvas. Update the interface directly inside Canvas. Do not write or modify files and do not use the Internet.',
+      'Corrige tu interfaz en Canvas. No uses Internet.',
+      'Fix your interface in Canvas. Do not use internet',
+    ]) assert.equal(select(fixture(current)),true,current)
+    for(const current of [
+      'Corrige tu interfaz en Canvas. No uses Internet ni Canvas.',
+      'Corrige tu interfaz en Canvas. No uses Canvas ni Internet.',
+      'Corrige tu interfaz en Canvas. No uses Internet, tampoco Canvas.',
+      'Corrige tu interfaz en Canvas. No uses Canvas y no uses Internet.',
+      'Fix your interface in Canvas. Do not use the internet or Canvas.',
+      'Fix your interface in Canvas. Do not use Canvas or the internet.',
+      'Fix your interface in Canvas. Do not use Canvas and do not use the internet.',
+      'Fix your interface in Canvas. Do not use the internet, Canvas or any other tool.',
+    ]) assert.equal(select(fixture(current)),false,current)
   })
   test('receipt visibility, scope, completion, call/result causality and human intent fail closed',()=>{
     for(const mutate of [
@@ -72,6 +91,9 @@ export function registerCanvasRevisionCases(test) {
       f.visibleSeqs=[2,4,6,9]; return f
     }
     assert.equal(select(make()),true)
+    const currentMarker=make()
+    currentMarker.events[3].data.message.content[0].content[0].text=canvasReceiptGuidance('canvas:01234567-89ab-4def-8123-0123456789ab')
+    assert.equal(select(currentMarker),true)
     for(const mutate of [
       f=>f.events[2].data.name='edit',f=>f.events[3].data.meta.artifact.mime='text/plain',
       f=>f.events[3].data.meta.artifact.id='arbitrary',f=>f.events[3].data.meta.artifact.data+='x',
@@ -86,5 +108,27 @@ export function registerCanvasRevisionCases(test) {
       f=>f.events[3].data.meta.artifact.data=f.events[5].data.meta.artifact.data='✓'.repeat(800000),
       f=>f.firstLiveSeq=4,
     ]) {const f=make();mutate(f);assert.equal(select(f),false)}
+  })
+  test('a long streamed prior mini-app stays discoverable only inside the bounded semantic and raw window',()=>{
+    const withStream=(count, valid=true)=>{
+      const f=fixture();for(const event of f.events.slice(4))event.seq+=count
+      f.events.splice(4,0,...Array.from({length:count},(_,i)=>({seq:5+i,time:1000+i,type:'assistant/chunk',data:{turn:valid?1:2,step:2,
+        chunk:{type:'text-delta',index:0,text:'x'}}})))
+      f.visibleSeqs=[2,4,7+count];return f
+    }
+    assert.equal(select(withStream(1450)),true)
+    // Correctly shaped current-turn deltas cannot be exempt inside the prior temporal segment.
+    assert.equal(select(withStream(300,false)),false)
+    const wrongCurrent=fixture()
+    wrongCurrent.events.push(...Array.from({length:300},(_,i)=>({seq:8+i,time:1000+i,type:'assistant/chunk',data:{turn:1,step:1,
+      chunk:{type:'text-delta',index:0,text:'x'}}})))
+    assert.equal(select(wrongCurrent),false)
+    const malformed=withStream(300);for(const event of malformed.events)if(event.type==='assistant/chunk')event.data.chunk.extra=true
+    assert.equal(select(malformed),false)
+    assert.equal(select(withStream(8190)),false)
+    const inherited=withStream(1450);inherited.firstLiveSeq=5;assert.equal(select(inherited),false)
+    const explicit=withStream(1450);explicit.currentHumanText='Mejora esta misma interfaz de temperatura que acabas de mostrar en Canvas: agrega un botón. Actualiza directamente la interfaz dentro de Canvas. No escribas ni modifiques archivos y no uses Internet.'
+    explicit.events.at(-1).data.content[0].text=explicit.currentHumanText
+    assert.equal(select(explicit),true)
   })
 }

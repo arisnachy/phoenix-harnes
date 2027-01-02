@@ -2,7 +2,8 @@
 import { WebError, awaitSearchWork, constrainSearchResult, definitionSearchCode, definitionSearchContext,
   definitionContextMatches, filterSearchConstraints,
   hasSearchLeadQuality, missingSearchAnchors, preciseSearchAnchors,
-  prioritizeSearchLeads, searchQueryVariants, selectSearchLeads, type WebSearchProvider, type WebSearchRequest,
+  prioritizeSearchLeads, searchQueryVariants, selectSearchLeads, organizationId, websiteClaim,
+  type ManufacturerLookupRequest, type ManufacturerLookupResult, type WebSearchProvider, type WebSearchRequest,
   type WebSearchResult, type WebSearchSource } from '@phoenix-ai/dsh-web'
 
 /** Public HTML or official JSON discovery engine supported by the keyless provider. */
@@ -36,6 +37,9 @@ export class FreeSearchProvider implements WebSearchProvider {
   private readonly timeoutMs: number
   private readonly fetcher: FreeSearchFetcher
   private readonly engineCooldown = new Map<FreeSearchEngine, number>()
+  private manufacturerActive = false
+  private wikidataActive = false
+  private readonly manufacturerCache = new Map<string, { expires: number; result: ManufacturerLookupResult }>()
   private readonly queryCache = new Map<string, { expires: number; result: WebSearchResult }>()
 
   constructor(options: FreeSearchProviderOptions = {}) {
@@ -71,18 +75,17 @@ export class FreeSearchProvider implements WebSearchProvider {
     const end = performance.now() + budgetMs
     // Send only the literal abbreviation, never the surrounding user context.
     // The official public API returns aliases and descriptions; no credential or payment is used.
-    if (contextCode !== undefined && (this.engineCooldown.get('wikidata') ?? 0) <= Date.now()) {
+    if (contextCode !== undefined && !this.manufacturerActive && (this.engineCooldown.get('wikidata') ?? 0) <= Date.now()) {
       const remaining = Math.floor(end - performance.now())
       if (remaining > 0) {
         const language = /\b(?:what|meaning|definition|define|stands for)\b/iu.test(request.query) ? 'en' : 'es'
         const response = await this.fetchEngine('wikidata', contextCode,
           Math.min(1500, this.timeoutMs, remaining), signal, language)
         signal?.throwIfAborted()
-        if ([202, 403, 429, 503].includes(response.status) || isChallengePage(response.text))
-          this.engineCooldown.set('wikidata', Date.now() + 120_000)
-        else if (response.status >= 200 && response.status < 300) {
+        if (response.status >= 200 && response.status < 300 && response.status !== 202) {
           try {
-            const candidates = parseWikidata(JSON.parse(response.text), contextCode, request.query, language)
+            const raw: unknown = JSON.parse(response.text)
+            const candidates = parseWikidata(raw, contextCode, request.query, language)
             const selected = capSources(candidates, request.maxResults)
             if (selected.length > 0 && hasSearchLeadQuality(request.query, selected)) {
               const ambiguous = candidates.length > 1
@@ -179,6 +182,57 @@ export class FreeSearchProvider implements WebSearchProvider {
     throw new WebError('no free search engine returned results', 'WEB_PROVIDER_TRANSIENT')
   }
 
+  /** Official public API only; no user URL, qid, credentials or full task text.
+   * @param request - Bounded manufacturer name and collection budget.
+   * @param signal - Optional cancellation signal.
+   * @returns Unique public candidate metadata, or undefined if not established.
+   */
+  async lookupManufacturer(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupResult | undefined> {
+    signal?.throwIfAborted()
+    const name = request.manufacturer
+    if (this.manufacturerActive || this.wikidataActive || !this.available() || !this.engines.includes('wikidata')
+      || typeof name !== 'string' || name.length < 2 || name.length > 60
+      || !/^[\p{L}\p{N}][\p{L}\p{N} .&-]*$/u.test(name) || name.split(/\s+/u).length > 5
+      || !Number.isFinite(request.collectionBudgetMs) || request.collectionBudgetMs <= 0
+      || (this.engineCooldown.get('wikidata') ?? 0) > Date.now()) return undefined
+    const key = name.normalize('NFKC').trim().toLowerCase()
+    const cached = this.manufacturerCache.get(key)
+    if (cached !== undefined && cached.expires > Date.now()) return cached.result
+    this.manufacturerActive = true
+    const end = performance.now() + Math.min(3000, request.collectionBudgetMs)
+    const api = async (params: Record<string, string>): Promise<unknown> => {
+      const remaining = Math.floor(end - performance.now())
+      if (remaining <= 0) return undefined
+      const url = 'https://www.wikidata.org/w/api.php?' + new URLSearchParams({ ...params, format: 'json', maxlag: '5' }).toString()
+      const response = await this.fetchEndpoint('wikidata', url, Math.min(1500, this.timeoutMs, remaining), signal)
+      signal?.throwIfAborted()
+      if (response.status !== 200 || response.text.length > 100_000) return undefined
+      try { return JSON.parse(response.text) as unknown } catch { return undefined }
+    }
+    try {
+      const entityId = organizationId(await api({ action: 'wbsearchentities', search: name,
+        language: 'en', uselang: 'en', limit: '8' }), name)
+      if (entityId === undefined) return undefined
+      const website = websiteClaim(await api({ action: 'wbgetclaims', entity: entityId, property: 'P856' }), entityId)
+      signal?.throwIfAborted()
+      if (website === undefined) return undefined
+      const result = { entityId, website: website.href, source: 'https://www.wikidata.org/wiki/' + entityId }
+      this.manufacturerCache.set(key, { expires: Date.now() + 30_000, result })
+      if (this.manufacturerCache.size > 64) {
+        const oldest = this.manufacturerCache.keys().next()
+        if (!oldest.done) this.manufacturerCache.delete(oldest.value)
+      }
+      return result
+    } finally { this.manufacturerActive = false }
+  }
+
+  private wikidataBackoff(value: string | null | undefined): void {
+    const now = Date.now()
+    const seconds = Number(value)
+    const requested = value == null ? 0 : Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - now
+    this.engineCooldown.set('wikidata', now + Math.max(120_000, Number.isFinite(requested) ? requested : 0))
+  }
+
   private rememberResult(cacheKey: string, result: WebSearchResult): void {
     this.queryCache.set(cacheKey, { expires: Date.now() + 30_000, result })
     if (this.queryCache.size > 128) {
@@ -198,13 +252,22 @@ export class FreeSearchProvider implements WebSearchProvider {
         : engine === 'wikidata' ? 'https://www.wikidata.org/w/api.php' : 'https://es.wikipedia.org/w/api.php'
     const url = engine === 'wikidata'
       ? `${endpoint}?action=wbsearchentities&search=${encodeURIComponent(query)}`
-        + `&language=${language}&uselang=${language}&format=json&limit=8`
+        + `&language=${language}&uselang=${language}&format=json&limit=8&maxlag=5`
       : engine === 'wikipedia'
         ? `${endpoint}?action=query&list=search&format=json&srsearch=${encodeURIComponent(query)}&srlimit=10`
         : `${endpoint}?q=${encodeURIComponent(query).replace(/%20/g, '+')}`
+    return this.fetchEndpoint(engine, url, budgetMs, signal)
+  }
+
+  private async fetchEndpoint(engine: FreeSearchEngine, url: string, budgetMs: number, signal?: AbortSignal): Promise<EngineResponse> {
+    if (engine === 'wikidata') {
+      if (this.wikidataActive || (this.engineCooldown.get('wikidata') ?? 0) > Date.now()) return { status: 599, text: '' }
+      this.wikidataActive = true
+    }
     const controller = new AbortController()
     const timer = setTimeout(() => { controller.abort(new Error('free search timeout')) }, budgetMs)
     const combined = signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal])
+    let retryAfter: string | null | undefined
     try {
       const response = await awaitSearchWork(combined, async () => {
         const result = await this.fetcher(url, { signal: combined,
@@ -217,17 +280,38 @@ export class FreeSearchProvider implements WebSearchProvider {
         }
         return result
       })
+      retryAfter = response.headers.get('retry-after')
       if (!response.ok || response.status === 202) {
         void response.body?.cancel().catch(() => {})
+        if (engine === 'wikidata' && [202, 403, 429, 503].includes(response.status)) this.wikidataBackoff(retryAfter)
         return { status: response.status, text: '' }
       }
-      return { status: response.status, text: await boundedEngineText(response, combined) }
+      const text = await boundedEngineText(response, combined)
+      // Install denial before releasing the physical API lock; callers must never
+      // observe a denied payload as success or start a request in its microtask gap.
+      if (engine === 'wikidata') {
+        try {
+          const raw: unknown = JSON.parse(text)
+          if (isChallengePage(text) || typeof raw !== 'object' || raw === null || Array.isArray(raw) || 'error' in raw
+            || !('success' in raw) || raw.success !== 1) throw new Error('invalid Wikidata response')
+          const action = new URL(url).searchParams.get('action')
+          if (action === 'wbsearchentities' && (!('search' in raw) || !Array.isArray(raw.search))
+            || action === 'wbgetclaims' && (!('claims' in raw) || typeof raw.claims !== 'object' || raw.claims === null))
+            throw new Error('invalid Wikidata result shape')
+        } catch {
+          this.wikidataBackoff(retryAfter)
+          return { status: 599, text: '' }
+        }
+      }
+      return { status: response.status, text }
     } catch (error) {
       if (signal?.aborted === true) throw signal.reason
         ?? new WebError('web search was aborted', 'WEB_SEARCH_ABORTED', { cause: error })
+      if (engine === 'wikidata') this.wikidataBackoff(retryAfter)
       return { status: 599, text: '' }
     } finally {
       clearTimeout(timer)
+      if (engine === 'wikidata') this.wikidataActive = false
     }
   }
 }

@@ -8,6 +8,8 @@
 import { cpus, totalmem, freemem, arch as osArch, release as osRelease, platform as osPlatform } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import process from 'node:process'
+import { join } from 'node:path'
+import type { EnvironmentObservation } from '@phoenix-ai/dsh-tools'
 
 const PROGRAMS = [
   'git','node','pnpm','python','py','ollama','winget','wsl','docker',
@@ -303,4 +305,208 @@ $found=@(Get-StartApps -ErrorAction SilentlyContinue |
   } catch {
     return { schema:'phoenix.app-discovery.v1',query,status:'unavailable',names:[],authorized:false }
   }
+}
+
+/** Separate, bounded detailed compatibility inventory; never run on routine turns. */
+const HARDWARE_TTL_MS = 30000
+const HARDWARE_PROBE = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+function Read-Inventory($Class, $Fields) {
+  try { return @(Get-CimInstance -ClassName $Class -Property $Fields -ErrorAction Stop | Select-Object -Property $Fields) }
+  catch { return $null }
+}
+@{
+  system = @(Read-Inventory 'Win32_ComputerSystem' @('Manufacturer','Model')) | Select-Object -First 1
+  board = @(Read-Inventory 'Win32_BaseBoard' @('Manufacturer','Product','Version')) | Select-Object -First 1
+  bios = @(Read-Inventory 'Win32_BIOS' @('SMBIOSBIOSVersion')) | Select-Object -First 1
+  arrays = Read-Inventory 'Win32_PhysicalMemoryArray' @('Use','MemoryDevices','MaxCapacityEx')
+  modules = Read-Inventory 'Win32_PhysicalMemory' @('Capacity','Manufacturer','PartNumber','DeviceLocator','SMBIOSMemoryType','FormFactor','Speed','ConfiguredClockSpeed')
+} | ConvertTo-Json -Depth 5 -Compress
+`
+const positiveInteger = (v: unknown): number | null => {
+  if (typeof v !== 'number' && (typeof v !== 'string' || !/^[1-9][0-9]*$/u.test(v))) return null
+  const n = Number(v)
+  return Number.isSafeInteger(n) && n > 0 ? n : null
+}
+const field = (raw: unknown, name: string): unknown => isRecord(raw) ? raw[name] : undefined
+const entries = (raw: unknown): readonly Record<string,unknown>[] | null => {
+  if (Array.isArray(raw)) return raw.length <= 128 && raw.every(isRecord) ? raw : null
+  return isRecord(raw) ? [raw] : null
+}
+const memoryType = (value: unknown): string | null => ({
+  18:'DDR',19:'DDR2',20:'DDR2 FB-DIMM',24:'DDR3',26:'DDR4',27:'LPDDR',28:'LPDDR2',29:'LPDDR3',30:'LPDDR4',34:'DDR5',35:'LPDDR5',
+} as Record<number,string>)[positiveInteger(value) ?? -1] ?? null
+const memoryForm = (value: unknown): string | null => ({
+  8:'DIMM',12:'SO-DIMM',13:'SRIMM',14:'SMD',
+} as Record<number,string>)[positiveInteger(value) ?? -1] ?? null
+type HardwareModule = {
+  capacityBytes: number | null
+  manufacturer: string | null
+  partNumber: string | null
+  locator: string | null
+  type: string | null
+  formFactor: string | null
+  reportedSpeed: number | null
+  configuredClockSpeedMHz: number | null
+  channel: null
+}
+type HardwareProfileData = {
+  system: { manufacturer: string | null; model: string | null }
+  board: { manufacturer: string | null; product: string | null; version: string | null }
+  bios: { version: string | null }
+  memory: {
+    reportedSlots: number | null
+    usedSlots: number | null
+    availableSlots: number | null
+    installedBytes: number | null
+    firmwareMaxBytes: number | null
+    oemMaxBytes: null
+    modules: HardwareModule[]
+  }
+}
+type HardwareObservation = EnvironmentObservation<HardwareProfileData> & {
+  schema: 'phoenix.environment-observation.v1'
+  scope: 'current-host'
+  source: 'windows-cim' | 'unavailable'
+  observedAt: number
+  expiresAt: number
+  authority: 'observed-read-only' | 'unknown'
+  status: 'observed' | 'partial' | 'unknown'
+  data: HardwareProfileData
+  limitations: string[]
+}
+/**
+ * Convert bounded CIM reports into a conservative current-Host observation.
+ * @param raw - Untrusted decoded inventory payload; missing or invalid fields remain unknown.
+ * @param observedAt - Wall-clock timestamp in milliseconds for the observation.
+ * @returns Typed evidence, completeness status, expiration, and interpretation limitations.
+ */
+export function normalizeWindowsHardware(raw: unknown, observedAt: number): HardwareObservation {
+  const system=field(raw,'system'), board=field(raw,'board'), bios=field(raw,'bios')
+  const sourceArrays=entries(field(raw,'arrays'))
+  // No array identities or module-to-array associations are collected. A single
+  // unambiguous system-memory array is the only inventory we can certify.
+  const arrays=sourceArrays?.length===1 && positiveInteger(sourceArrays[0]?.Use)===3 ? sourceArrays : null
+  const sourceModules=entries(field(raw,'modules'))
+  const modules=sourceModules?.map(item=>({
+    capacityBytes:positiveInteger(item.Capacity), manufacturer:safeName(item.Manufacturer), partNumber:safeName(item.PartNumber),
+    locator:safeName(item.DeviceLocator), type:memoryType(item.SMBIOSMemoryType), formFactor:memoryForm(item.FormFactor),
+    reportedSpeed:positiveInteger(item.Speed), configuredClockSpeedMHz:positiveInteger(item.ConfiguredClockSpeed), channel:null,
+  })) ?? []
+  const sum = (values: readonly (number|null)[]): number | null => {
+    if (!values.length || values.some(value=>value===null)) return null
+    const total=values.reduce<number>((n,value)=>n+(value??0),0)
+    return Number.isSafeInteger(total) ? total : null
+  }
+  const reportedSlots = arrays && sum(arrays.map(item=>positiveInteger(item.MemoryDevices)))
+  const locators=modules.map(module=>module.locator?.normalize('NFKC').toLowerCase())
+  const invalidLocator=new RegExp(String.raw`^(?:unknown|none|n\/?a|not (?:specified|available|provided)|`
+    + String.raw`default(?: string)?|unspecified|0+|to be filled by o\.e\.m\.)$`, 'u')
+  const unique=locators.every(locator=>locator!==undefined&&!invalidLocator.test(locator))
+    &&new Set(locators).size===modules.length
+  const capacityTotal=sum(modules.map(module=>module.capacityBytes))
+  const complete=sourceModules!==null&&reportedSlots!==null&&modules.length>0&&modules.length<=reportedSlots
+    &&unique&&capacityTotal!==null
+  const usedSlots = complete ? modules.length : null
+  const availableSlots=complete ? reportedSlots-modules.length : null
+  // Win32_PhysicalMemoryArray MaxCapacityEx is KiB. Never read the legacy
+  // MaxCapacity sentinel or guess its units. Firmware limits are not OEM certification.
+  const maxKiB=arrays && sum(arrays.map((item)=>{
+    const extended=positiveInteger(item.MaxCapacityEx)
+    // Legacy MaxCapacity units vary by Windows/CIM revision; do not guess.
+    return extended
+  }))
+  const firmwareMaxBytes=maxKiB!==null && Number.isSafeInteger(maxKiB*1024) ? maxKiB*1024 : null
+  const data = {
+    system:{ manufacturer:safeName(field(system,'Manufacturer')),model:safeName(field(system,'Model')) },
+    board:{ manufacturer:safeName(field(board,'Manufacturer')),product:safeName(field(board,'Product')),
+      version:safeName(field(board,'Version')) },
+    bios:{ version:safeName(field(bios,'SMBIOSBIOSVersion')) },
+    memory:{ reportedSlots,usedSlots,availableSlots,installedBytes:complete?capacityTotal:null,firmwareMaxBytes,oemMaxBytes:null,modules },
+  }
+  const measured=!!(data.system.model||data.board.product||data.bios.version||sourceArrays!==null||sourceModules!==null)
+  return {
+    schema:'phoenix.environment-observation.v1' as const,
+    scope:'current-host' as const, source:measured?'windows-cim' as const:'unavailable' as const, observedAt, expiresAt:observedAt+HARDWARE_TTL_MS,
+    authority:measured?'observed-read-only' as const:'unknown' as const,
+    status:measured&&(data.system.model&&data.board.product&&data.bios.version&&complete)
+      ?'observed' as const:measured?'partial' as const:'unknown' as const,
+    data,
+    limitations:[
+      'Host observation, not the mobile client. No command, network or device authorization.',
+      'Firmware slot/count/maximum reports may be incomplete; verify OEM manual for supported memory, rank/ECC, electrical compatibility and mixing.',
+      'Unknown channel, OEM maximum or compatibility must not be inferred from slot labels.',
+      'Win32_PhysicalMemory.Speed is the raw CIM-reported value (unit/meaning can be ambiguous); ConfiguredClockSpeed is documented in MHz. Do not infer exact DDR transfer rate or nominal rating.',
+    ],
+  }
+}
+type HardwareRunner=(command:string,args:readonly string[])=>Promise<string>
+/** Cache only process-local observations; monotonic TTL and sticky wall rollback invalidation. */
+export class HardwareObservationCache {
+  private row: { observation:HardwareObservation; monotonicAt:number } | undefined
+  /**
+   * Store a process-local observation, discarding it when the monotonic timestamp is invalid.
+   * @param observation - Normalized hardware observation to retain.
+   * @param monotonicAt - Monotonic timestamp in milliseconds at admission.
+   */
+  set(observation:HardwareObservation,monotonicAt:number):void {
+    this.row=Number.isFinite(monotonicAt)?{ observation,monotonicAt }:undefined
+  }
+  /**
+   * Read a fresh observation and permanently discard invalid or expired evidence.
+   * @param now - Current wall-clock timestamp in milliseconds.
+   * @param monotonicNow - Current monotonic timestamp in milliseconds.
+   * @returns A still-valid observation, or undefined after expiry, rollback, or absence.
+   */
+  get(now:number,monotonicNow:number):HardwareObservation|undefined {
+    const row=this.row
+    if(!row)return undefined
+    if(!Number.isFinite(now)||!Number.isFinite(monotonicNow)||now<row.observation.observedAt
+      ||now>=row.observation.expiresAt||monotonicNow<row.monotonicAt||monotonicNow-row.monotonicAt>=HARDWARE_TTL_MS){
+      this.row=undefined
+      return undefined
+    }
+    return row.observation
+  }
+}
+const hardwareCache=new HardwareObservationCache()
+let hardwarePending:Promise<HardwareObservation>|undefined
+async function runHardwareProbe(command:string,args:readonly string[]):Promise<string> {
+  const { execFile }=await import('node:child_process')
+  return new Promise((resolve,reject)=>execFile(command,[...args],{
+    encoding:'utf8',windowsHide:true,timeout:6000,maxBuffer:65536,
+  },(error,stdout)=>{
+    if(error){reject(error instanceof Error?error:new Error('Hardware inspection failed'));return}
+    resolve(stdout)
+  }))
+}
+/**
+ * Obtain a bounded, read-only Windows hardware observation under the caller's existing authority.
+ * @param options - Optional platform, process runner, and clock overrides for isolated tests.
+ * @returns Fresh or cached evidence, with unknown status when inspection is unavailable.
+ */
+export async function inspectHardwareEnvironment(options:{
+  readonly platform?:string
+  readonly run?:HardwareRunner
+  readonly now?:()=>number
+}={}):Promise<HardwareObservation> {
+  const now=options.now??Date.now
+  const unknown=()=>normalizeWindowsHardware({},now())
+  if ((options.platform??osPlatform())!=='win32') return unknown()
+  const custom=!!(options.run||options.now||options.platform)
+  const cached=custom?undefined:hardwareCache.get(now(),performance.now())
+  if(cached)return cached
+  if(!custom && hardwarePending) return hardwarePending
+  const observe=async()=>{
+    try {
+      const executable=join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe')
+      const output=await (options.run??runHardwareProbe)(executable,['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(HARDWARE_PROBE,'utf16le').toString('base64')])
+      return output.length<=65536?normalizeWindowsHardware(JSON.parse(output.trim().replace(/^\uFEFF/u,'')),now()):unknown()
+    } catch{return unknown()}
+  }
+  if(custom)return observe()
+  hardwarePending=observe().then((result)=>{hardwareCache.set(result,performance.now());return result})
+    .finally(()=>{hardwarePending=undefined})
+  return hardwarePending
 }

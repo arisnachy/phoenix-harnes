@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@phoenix-ai/cordis'
-import { createScope } from '@phoenix-ai/dsh-scope'
+import { createScope, bindScopeParent } from '@phoenix-ai/dsh-scope'
 import AgentRegistry, { emitAgentEvent, type Agent } from '@phoenix-ai/dsh-agent'
 import AgentLoop from '@phoenix-ai/dsh-agent-loop'
 import LlmRuntime, { CallId, createUserMessage, createToolResultMessage, LlmAdapter } from '@phoenix-ai/dsh-llm'
@@ -993,6 +993,74 @@ describe('PHOENIX Local capability-aware discovery', () => {
       expect(assembly.tools.map(item => item.name)).not.toContain('unrelated_tool')
       expect(executions).toBe(0)
     } finally { await ctx.fiber.dispose() }
+  })
+
+  it('offers actual Host compatibility evidence for natural Spanish requests', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    ctx.tools.register(tool('system_hardware_inspect'))
+    ctx.tools.register(tool('system_environment_inspect'))
+    ctx.tools.register(tool('phoenix_reality_now'))
+    try {
+      const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: 'Esta memoria le sirve a mi PC?' })
+      expect(assembly.tools.map(item => item.name)).toContain('system_hardware_inspect')
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('detail hardware capability cannot bypass a base environment mask inherited by a root scope', async () => {
+    const { ctx, agent } = await mount()
+    ctx.tools.register(tool('system_environment_inspect'))
+    ctx.tools.register(tool('system_hardware_inspect'))
+    const parent = {}
+    try {
+      let standingCtx!:Context
+      await ctx.plugin(Object.assign((inner:Context)=>{standingCtx=createScope(inner,parent).ctx},{ inject:['tools','systemPrompt'] }))
+      bindScopeParent(agent, parent)
+      expect(ctx.tools.schemas(agent).some(x => x.name === 'system_hardware_inspect')).toBe(true)
+      const dispose = standingCtx.tools.restrict({ deny: ['system_environment_inspect'] })
+      expect(ctx.tools.schemas(agent).some(x => x.name === 'system_hardware_inspect')).toBe(false)
+      expect(ctx.tools.get('system_hardware_inspect', agent)).toBeUndefined()
+      dispose()
+      expect(ctx.tools.get('system_hardware_inspect', agent)).toBeDefined()
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it.each([
+    { text:'What GPU do I have?', source:'user', allowed:true },
+    { text:'Hola, cómo estás?', source:'user', allowed:false },
+    { text:'Sin inspeccionar mi PC, explica la RAM', source:'user', allowed:false },
+    { text:'What GPU do I have?', source:'plugin', allowed:false },
+  ] as const)('detailed hardware dispatch requires a live explicit human root claim: $source $text', async ({ text,source,allowed })=>{
+    const name='system_hardware_inspect'
+    const adapter=new NavigationAdapter([{ tool:{ name,arguments:{} } },{ text:'Done.' }])
+    const ctx=await mountAgentLoop()
+    ctx.llm.registerAdapter(['mock'],adapter)
+    let calls=0
+    ctx.tools.register(tool('system_environment_inspect'))
+    ctx.tools.register({ ...tool(name),execute:async()=>{calls++;return 'synthetic receipt'} })
+    const agent=ctx.agentLoop.create(SessionId('hardware-authorization'),{ provider:'mock',model:'navigation-test' })
+    try{
+      const idle=waitForIdle(ctx,agent)
+      agent.followup(message(text,source==='user'?{ kind:'user' }:{ kind:'plugin',plugin:'fixture' }))
+      await idle
+      expect(calls).toBe(allowed?1:0)
+    }finally{await ctx.fiber.dispose()}
+  })
+
+  it('aggregate environment is not probed when the human explicitly declines inspection',async()=>{
+    const name='system_environment_inspect'
+    const adapter=new NavigationAdapter([{ tool:{ name,arguments:{} } },{ text:'Done.' }])
+    const ctx=await mountAgentLoop()
+    ctx.llm.registerAdapter(['mock'],adapter)
+    let calls=0
+    ctx.tools.register({ ...tool(name),execute:async()=>{calls++;return 'synthetic receipt'} })
+    const agent=ctx.agentLoop.create(SessionId('hardware-aggregate-denied'),{ provider:'mock',model:'navigation-test' })
+    try{
+      const idle=waitForIdle(ctx,agent)
+      agent.followup(message('Sin inspeccionar mi PC, explica la RAM',{ kind:'user' }))
+      await idle
+      expect(calls).toBe(0)
+    }finally{await ctx.fiber.dispose()}
   })
 
   it('offers real web and hardware tools for the mixed Spanish audit, never image generation', async () => {

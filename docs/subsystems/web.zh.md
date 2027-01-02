@@ -72,6 +72,27 @@ interface WebSearchSource {
 }
 ```
 
+## 结构化制造商元数据
+
+可选的制造商查询是已配置搜索提供者的一项有界能力，不是通用网络接口或模型工具。唯一的公开组织及其网站声明仅是用于发现的候选项。技术证据仍需经过受控的来源检索及精确的相关性和可见性检查；歧义、取消、提供者限制或不支持该能力均不能确定官方来源。
+
+```ts type-equiv
+/** Bounded structured manufacturer lookup, not a general API request. */
+interface ManufacturerLookupRequest {
+  readonly manufacturer: string
+  readonly collectionBudgetMs: number
+}
+```
+
+```ts type-equiv
+/** Mutable public entity metadata only; not evidence of publisher identity. */
+interface ManufacturerLookupResult {
+  readonly entityId: string
+  readonly website: string
+  readonly source: string
+}
+```
+
 ## 抓取请求与结果
 
 ```ts type-equiv
@@ -198,6 +219,13 @@ async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearch
  * @returns the retrieval outcome; non-2xx responses resolve descriptively.
  */
 async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult>
+
+/** Resolve the first explicitly configured search provider supporting this structured capability.
+ * @param request - Bounded manufacturer query and collection deadline budget.
+ * @param signal - Optional cancellation signal.
+ * @returns Candidate manufacturer metadata, or undefined when unavailable.
+ */
+async lookupManufacturer(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupResult | undefined>
 ```
 
 Source: [`packages/web/web/src/index.ts`](../../packages/web/web/src/index.ts)

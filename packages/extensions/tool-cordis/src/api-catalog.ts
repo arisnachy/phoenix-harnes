@@ -2954,6 +2954,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'request', description: 'the URL plus retrieval options.' }, { name: 'signal', description: 'optional cancellation signal forwarded to the provider.' }],
         returns: 'the retrieval outcome; non-2xx responses resolve descriptively.',
       },
+      {
+        signature: 'async lookupManufacturer(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupResult | undefined>',
+        description: 'Resolve the first explicitly configured search provider supporting this structured capability.',
+        parameters: [{ name: 'request', description: 'Bounded manufacturer query and collection deadline budget.' }, { name: 'signal', description: 'Optional cancellation signal.' }],
+        returns: 'Candidate manufacturer metadata, or undefined when unavailable.',
+      },
     ],
   },
   {
@@ -4817,6 +4823,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ManualCompactAgentContext extends CompactionAgentContext {\n    runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>;\n}',
   },
   {
+    name: 'ManufacturerLookupRequest',
+    declaration: 'export interface ManufacturerLookupRequest {\n    readonly manufacturer: string;\n    readonly collectionBudgetMs: number;\n}',
+  },
+  {
+    name: 'ManufacturerLookupResult',
+    declaration: 'export interface ManufacturerLookupResult {\n    readonly entityId: string;\n    readonly website: string;\n    readonly source: string;\n}',
+  },
+  {
     name: 'McpConnectorChange',
     declaration: 'export interface McpConnectorChange {\n    readonly kind: McpConnectorChangeKind;\n    readonly serverName: string;\n    readonly entry: McpConnectorEntry;\n}',
   },
@@ -6510,7 +6524,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WebSearchProvider',
-    declaration: 'export interface WebSearchProvider {\n    readonly id: string;\n    available(): boolean;\n    search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult>;\n}',
+    declaration: 'export interface WebSearchProvider {\n    readonly id: string;\n    available(): boolean;\n    search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult>;\n    lookupManufacturer?(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupResult | undefined>;\n}',
   },
   {
     name: 'WebSearchRequest',

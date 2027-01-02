@@ -99,6 +99,19 @@ export type WebFetchBody =
   | { readonly kind: 'html'; readonly content: string }
   | { readonly kind: 'text'; readonly content: string }
 
+/** Bounded structured manufacturer lookup, not a general API request. */
+export interface ManufacturerLookupRequest {
+  readonly manufacturer: string
+  readonly collectionBudgetMs: number
+}
+
+/** Mutable public entity metadata only; not evidence of publisher identity. */
+export interface ManufacturerLookupResult {
+  readonly entityId: string
+  readonly website: string
+  readonly source: string
+}
+
 /**
  * A search-capable backend. Registered with `ctx.web.registerSearchProvider`.
  * `id` is a stable string, unique within the search capability kind.
@@ -109,6 +122,12 @@ export interface WebSearchProvider {
   available(): boolean
   /** Run one search; honor `signal` for cancellation. */
   search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult>
+  /** Optional narrowly scoped structured manufacturer metadata.
+   * @param request - Bounded manufacturer name and collection budget.
+   * @param signal - Optional cancellation signal.
+   * @returns Candidate public metadata or undefined.
+   */
+  lookupManufacturer?(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupResult | undefined>
 }
 
 /**
