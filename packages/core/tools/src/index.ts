@@ -1251,6 +1251,7 @@ export {
 export type { JsonValue } from '@phoenix-ai/dsh-session'
 export type { CodeDispatchEventData, CodeDispatchStartEventData } from './types.ts'
 
+export { attachmentRequested, buildAttachmentMime, resolveMailAttachments, type VerifiedMailAttachment } from './mail-attachment.ts'
 export { CodeRunFailedError, RUN_CODE_NAME } from './code-mode.ts'
 export { jsonSchemaToTs, renderToolsSdk } from './ts-types.ts'
 export { jsonSchemaToPy, renderToolsSdkPy } from './py-types.ts'

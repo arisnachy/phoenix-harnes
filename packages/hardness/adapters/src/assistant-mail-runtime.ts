@@ -1,4 +1,4 @@
-import type { JsonValue } from '@phoenix-ai/dsh-tools'
+import type { JsonValue, VerifiedMailAttachment } from '@phoenix-ai/dsh-tools'
 import { SessionId } from '@phoenix-ai/dsh-session'
 import { existsSync } from 'node:fs'
 import type {} from '@phoenix-ai/dsh-subprocess'
@@ -14,6 +14,7 @@ import { AgentMailHttpError, AgentMailTransport, agentMailRequest } from './assi
 import { MailOnboarding } from './assistant-mail-onboarding.ts'
 import { MailJournal, ownsAutomaticMailReply } from './assistant-mail-journal.ts'
 import { MailOutbox } from './assistant-mail-outbox.ts'
+import { buildAgentMailSendBody, parseAgentMailAttachments, ownerAttachmentSend, consumeOwnerAttachmentGrant } from './assistant-mail-attachment.ts'
 import { MailReceiver } from './assistant-mail-receiver.ts'
 import { createMailExecutor } from './assistant-mail-executor.ts'
 import { operateKiraMail, type KiraMailOperationInput } from './assistant-mail-management.ts'
@@ -99,6 +100,11 @@ export interface AssistantMailControl {
   sendToOwner(subject: string, text: string, idempotencyKey: string): Promise<MailDelivery & { from: string; to: string }>
   /** Send to the owner or a contact explicitly allowed in Kira's Settings. */
   sendToAuthorized(to: string, subject: string, text: string, idempotencyKey: string): Promise<MailDelivery & { from: string; to: string }>
+  /** Send a one-use approved native attachment grant from the current tool invocation.
+   * @param grant Opaque in-process approval bound to exact sender, recipient, body, hashes and call.
+   * @returns Provider-confirmed delivery identity, not a queued acknowledgement.
+   */
+  [ownerAttachmentSend]?(grant: object): Promise<MailDelivery & { from: string; to: string }>
   /** Inspect recent provider-authenticated mail from allowed senders without treating its contents as instructions. */
   readInbox(limit?: number, messageId?: string): Promise<{
     inboxId: string
@@ -123,6 +129,7 @@ class AssistantMailControlService extends Service implements AssistantMailContro
     private readonly discardEnrollment: AssistantMailControl['discard'],
     private readonly replaceEnrollment: AssistantMailControl['replace'],
     private readonly sendAuthorized: AssistantMailControl['sendToAuthorized'],
+    private readonly sendAttachments: NonNullable<AssistantMailControl[typeof ownerAttachmentSend]>,
     private readonly inbox: AssistantMailControl['readInbox'],
     private readonly jobs: AssistantMailControl['listMailJobs'],
     private readonly manager: AssistantMailControl['manageMail']) {
@@ -143,6 +150,7 @@ class AssistantMailControlService extends Service implements AssistantMailContro
   sendToAuthorized(to: string, subject: string, text: string, key: string): Promise<MailDelivery & { from: string; to: string }> {
     return this.sendAuthorized(to, subject, text, key)
   }
+  [ownerAttachmentSend](grant: object) { return this.sendAttachments(grant) }
   readInbox(limit?: number, messageId?: string): ReturnType<AssistantMailControl['readInbox']> {
     return this.inbox(limit, messageId)
   }
@@ -458,7 +466,49 @@ export function installAssistantMail(ctx: Context,
       const account = await onboarding.status()
       return account.state === 'ready' && [account.ownerEmail, ...account.contacts].includes(message.to)
     })
-  const sendToAuthorized: AssistantMailControl['sendToAuthorized'] = (to, subject, text, key) => owned(async () => {
+  // Separate versioned file: older releases MUST NOT read and silently strip attachments.
+  const ownerAttachmentOutbox = new MailOutbox(join(config.directory, 'owner-attachment-outbox-v1.json'),
+    () => Promise.reject(new Error('attachment outbox does not accept incoming replies')), Date.now, async (message) => {
+      assertActive()
+      if (message.attachments === undefined) throw Error('missing durable attachments')
+      if (await ownerOutbox.assertAttachmentReservation(message)!==message.scheduledFor) throw Error('legacy reservation occurrence mismatch')
+      return withCredentialRecovery(message.inboxId, async (transport) => {
+        const account = await onboarding.status()
+        if (await ownerOutbox.assertAttachmentReservation(message)!==message.scheduledFor) throw Error('legacy reservation occurrence mismatch')
+        assertActive()
+        if (account.state !== 'ready' || account.inboxId !== message.inboxId
+          || ![account.ownerEmail, ...account.contacts].includes(message.to)) throw new ProactivityDeferredError('attachment recipient authorization revoked')
+        return transport.send(message.to,message.subject,message.text,message.idempotencyKey,message.attachments)
+      })
+    }, async (message) => {
+      const account = await onboarding.status()
+      return account.state === 'ready' && [account.ownerEmail,...account.contacts].includes(message.to)
+    },'attachments')
+  let ownerAdmissionTail = Promise.resolve()
+  function admitOwnerMessage(message: MailOutgoingMessage, selected: MailOutbox, other: MailOutbox, signal?: AbortSignal): Promise<void> {
+    const task = ownerAdmissionTail.then(async () => {
+      signal?.throwIfAborted()
+      let scheduledFor=message.scheduledFor
+      if (message.attachments!==undefined) {
+        // Legacy ambiguous reservation first. A failure between files can only
+        // leave a non-send marker, never a downgraded outgoing email on rollback.
+        scheduledFor=await other.reserveAttachment(message)
+      } else if ((await other.list()).some(row => row.reply.idempotencyKey === message.idempotencyKey))
+        throw Error('mail identity already committed to a different attachment mode; do not resend')
+      const previous = (await selected.list()).find(row => row.reply.idempotencyKey === message.idempotencyKey)
+      signal?.throwIfAborted()
+      if (previous !== undefined && 'scheduledFor' in previous.reply) {
+        if (message.attachments!==undefined && previous.reply.scheduledFor!==scheduledFor) throw Error('attachment occurrence reservation mismatch')
+        scheduledFor=previous.reply.scheduledFor
+      }
+      await selected.enqueueMessage({ ...message,scheduledFor })
+    })
+    ownerAdmissionTail = task.catch(() => {})
+    return task
+  }
+  const sendOwnerMessage = (to: string, subject: string, text: string, key: string,
+    attachmentRequest?: { inboxId: string; files: readonly VerifiedMailAttachment[]; signal: AbortSignal }) => owned(async () => {
+    attachmentRequest?.signal.throwIfAborted()
     const account = await onboarding.status()
     assertActive()
     if (account.state !== 'ready' || account.inboxId === undefined) {
@@ -469,14 +519,19 @@ export function installAssistantMail(ctx: Context,
       throw new ProactivityDeferredError('Recipient is not the verified owner or an explicitly authorized Kira contact')
     }
     if (await resolveKey() === undefined) throw new ProactivityDeferredError('Kira mailbox credential is unavailable')
-    const previous = (await ownerOutbox.list()).find(row => row.reply.idempotencyKey === key)
-    await ownerOutbox.enqueueMessage({ inboxId: account.inboxId, to: recipient,
-      taskId: mailString(key), scheduledFor: previous !== undefined && 'scheduledFor' in previous.reply
-        ? previous.reply.scheduledFor : new Date().toISOString(),
-      subject: mailString(subject, 1024), text: mailString(text, 64_000), idempotencyKey: mailString(key) })
+    const attachments = attachmentRequest === undefined ? undefined : parseAgentMailAttachments(attachmentRequest.files)
+    if (attachmentRequest !== undefined && account.inboxId !== attachmentRequest.inboxId)
+      throw new ProactivityDeferredError('Reviewed sender inbox is no longer active; no attachment sent')
+    if (attachments !== undefined) buildAgentMailSendBody(recipient,subject,text,attachments)
+    const selected = attachments === undefined ? ownerOutbox : ownerAttachmentOutbox
+    const other = attachments === undefined ? ownerAttachmentOutbox : ownerOutbox
+    attachmentRequest?.signal.throwIfAborted()
+    await admitOwnerMessage({ inboxId: account.inboxId, to: recipient, taskId: mailString(key), scheduledFor: new Date().toISOString(),
+      subject: mailString(subject,1024), text: mailString(text,64_000), idempotencyKey: mailString(key),
+      ...(attachments === undefined ? {} : { attachments }) },selected,other,attachmentRequest?.signal)
     assertActive()
-    await ownerOutbox.flush()
-    const row = (await ownerOutbox.list()).find(row => row.reply.idempotencyKey === key)
+    await selected.flush()
+    const row = (await selected.list()).find(item => item.reply.idempotencyKey === key)
     if (row?.state === 'ambiguous') throw new Error('mail delivery requires owner review; do not resend with another identity')
     if (row?.state !== 'sent' || row.delivery === undefined) {
       // A provider HTTP rejection is a concrete, actionable error, not just a
@@ -486,6 +541,12 @@ export function installAssistantMail(ctx: Context,
     }
     return { ...row.delivery, from: account.inboxId, to: recipient }
   })
+  const sendToAuthorized: AssistantMailControl['sendToAuthorized'] = (to,subject,text,key) => sendOwnerMessage(to,subject,text,key)
+  const sendAttachmentMessage: NonNullable<AssistantMailControl[typeof ownerAttachmentSend]> = async (grant) => {
+    const payload = consumeOwnerAttachmentGrant(grant)
+    return sendOwnerMessage(payload.to,payload.subject,payload.text,payload.key,
+      { inboxId:payload.inboxId,files:payload.attachments,signal:payload.signal })
+  }
   const sendToOwner: AssistantMailControl['sendToOwner'] = async (subject, text, key) => {
     const account = await onboarding.status()
     if (account.ownerEmail === undefined) throw new ProactivityDeferredError('Kira mailbox owner is not configured')
@@ -617,8 +678,9 @@ export function installAssistantMail(ctx: Context,
 
     try {
       await ownerOutbox.flush()
+      await ownerAttachmentOutbox.flush()
       if (isDisposed() || recoveryInvalidated(epoch)) return
-      const ownerPending = (await ownerOutbox.list()).some(row => row.state === 'pending')
+      const ownerPending = [...await ownerOutbox.list(),...await ownerAttachmentOutbox.list()].some(row => row.state === 'pending')
       if (isDisposed() || recoveryInvalidated(epoch)) return
       if ((status === 'connected' || status === 'connected-polling') && !ownerPending) providerIssue = undefined
     } catch (error) {
@@ -754,6 +816,7 @@ export function installAssistantMail(ctx: Context,
       discardEnrollment,
       replaceEnrollment,
       sendToAuthorized,
+      sendAttachmentMessage,
       readInbox,
       listMailJobs,
       manageMail,
@@ -981,7 +1044,7 @@ export function installAssistantMail(ctx: Context,
     unbindCreated()
     socketDispose?.()
     // Stop reception before cancellation; both disposal callers share the same cleanup settlement.
-    const outboxStopped = Promise.all([outbox.stop(), ownerOutbox.stop()])
+    const outboxStopped = Promise.all([outbox.stop(), ownerOutbox.stop(), ownerAttachmentOutbox.stop()])
     const receiverStopped = receiver?.stop().catch(() => { /* The pump already owns reporting transport failure. */ })
     disposing = (async () => {
       await executor.stop()

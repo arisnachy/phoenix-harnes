@@ -24,13 +24,13 @@ export const ASSISTANT_MAIL_PROTOCOL = [
     + 'the replacement. Replacement is destructive and must follow explicit owner intent. When the old '
     + 'credential is still valid Phoenix also asks AgentMail to delete that inbox; if access is already lost, '
     + 'Phoenix forgets it locally and must not claim that the remote inbox was deleted.',
-  '- For an explicitly requested test or immediate email to the owner, call phoenix_mail_send with subject and text. '
+  '- For an explicitly requested test or immediate email to the owner, call phoenix_mail_send with subject and text. For generated files or websites include exact attachment_artifact_ids; never paste the source or send a body-only substitute. '
     + 'The stored AgentMail credential is already the sending connection; no separate service, Gmail login or new API key is needed. '
     + 'Report sent only when the tool returns state=sent and a provider messageId. If confirmation is pending, do not issue another send.',
   '- The Kira mailbox has three concrete tools: phoenix_mail_identity (state/verification), phoenix_mail_send '
     + '(confirmed delivery to the owner or a contact previously allowed in Settings), and phoenix_mail_inbox '
     + '(list/read authenticated received messages, inspect job status, or refresh the receive queue). '
-    + 'When asked to send the owner a message, call phoenix_mail_send immediately with subject and text, '
+    + 'When asked to send the owner a message, call phoenix_mail_send with subject and text (attachment_artifact_ids for files, with exact separate approval), '
     + 'omitting the optional to field. Never claim mail was sent unless the provider receipt includes a messageId. '
     + 'Do not send a second message with a fresh identity when confirmation is ambiguous.',
   '- For everyday mailbox management use phoenix_mail_manage: list and search ordinary incoming/sent '

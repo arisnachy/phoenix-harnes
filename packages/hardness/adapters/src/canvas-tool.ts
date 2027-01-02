@@ -141,8 +141,8 @@ export function createPhoenixCanvasTool(reader?: AssetReader): ToolDefinition {
       render: (_args, value) => [{
         type: 'text',
         text: value.visualQualityVerified === false
-          ? `Website preview in Phoenix: ${value.title}. Embedded image receipts: ${value.imageReceipts?.join(', ') ?? 'none'}. Visual and functional review still required. Static audit: ${JSON.stringify(value.agentReadiness)}. Public discovery and real actions are not yet verified.`
-          : `Canvas ready in Phoenix: ${value.title}`,
+          ? `Website preview in Phoenix: ${value.title}. Exact attachment artifact ID: ${value.artifactId}. Embedded image receipts: ${value.imageReceipts?.join(', ') ?? 'none'}. Visual and functional review still required. Static audit: ${JSON.stringify(value.agentReadiness)}. Public discovery and real actions are not yet verified.`
+          : `Canvas ready in Phoenix: ${value.title}. Exact attachment artifact ID: ${value.artifactId}.`,
       }],
       presentationMeta: (args, value) => ({
         artifact: {
@@ -218,7 +218,7 @@ export function createPhoenixWebsitePreviewTool(): ToolDefinition {
       },
       render: (_args, value) => [{
         type: 'text',
-        text: 'Native website preview ready: ' + value.title + '. Visual and functional review still required. '
+        text: 'Native website preview ready: ' + value.title + '. Exact attachment artifact ID: ' + value.artifactId + '. Visual and functional review still required. '
           + 'Static audit: ' + JSON.stringify(value.agentReadiness) + '. Public discovery and real actions are not yet verified.',
       }],
       presentationMeta: (args, value) => ({

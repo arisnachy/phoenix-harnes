@@ -99,16 +99,16 @@ it.each([
 })
 
 async function guardedWorkspace(approval: 'allowed-once' | 'rejected' | 'unavailable' | undefined,
-  receipt = '{"id":"synthetic-receipt"}') {
+  receipt = '{"id":"synthetic-receipt"}', events: unknown[] = [], afterReview?: () => void) {
   const ctx = new Context()
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   const request = vi.fn(async (_request: { path: string; body?: string }) => ({ status: 200, ok: true, body: receipt }))
-  const ask = vi.fn(async (_request: { reason?: string; risk?: string; reversible?: boolean }) => approval)
+  const ask = vi.fn(async (_request: { reason?: string; risk?: string; reversible?: boolean }) => { afterReview?.(); return approval })
   ctx.provide('googleApi', { request } as never)
   if (approval !== undefined) ctx.provide('approval', { request: ask } as never)
   apply(ctx)
-  const agent = { session: { header: {} }, ctx }
+  const agent = { session: { header: {}, events, surface: { nodes: [1, 3] } }, ctx }
   let n = 0
   const execute = (name: string, args: unknown) => ctx.tools.execute({ name, arguments: args,
     callId: `test-${++n}` as never, agent: agent as never, signal: new AbortController().signal })
@@ -391,4 +391,60 @@ it('preserves a long already-established reply chain using safe RFC header foldi
   expect(verified.references).toContain(prior[0]);expect(verified.references).toContain(prior.at(-1));expect(verified.references).toContain('<source@example.invalid>')
   expect(verified.references.split('\r\n').every(line=>line.length<=970)).toBe(true)
   expect(verified.references).toContain('\r\n ')
+})
+
+
+const attachedWebsite = '<!doctype html><h1>Bruma Cafe</h1>'
+const attachmentArgs = { ...email, attachment_artifact_ids: ['phoenix-canvas:fixture-web'] }
+function attachmentEvents(): unknown[] {
+  return [
+    { seq: 0, type: 'tool/call', data: { callId: 'fixture-web', name: 'phoenix_canvas' } },
+    { seq: 1, type: 'tool/result', sourceEventSeqs: [0], surfaceOp: 'append', data: {
+      message: { source: { kind: 'tool', callId: 'fixture-web' }, content: [{ type: 'tool-result', toolCallId: 'fixture-web', isError: false }] },
+      meta: { artifact: { id: 'phoenix-canvas:fixture-web', mime: 'application/vnd.phoenix.website+html', title: 'Bruma', data: attachedWebsite } },
+    } },
+    { seq: 2, type: 'turn/start' },
+    { seq: 3, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'Adjunta la pagina al correo' }] } },
+  ]
+}
+it('sends the exact reviewed website as an attachment, not body, through the fake transport', async () => {
+  const h = await guardedWorkspace('allowed-once', '{"id":"fixture-sent"}', attachmentEvents())
+  try {
+    const result = await h.execute('gmail_send', attachmentArgs)
+    expect(result.isError).toBe(false)
+    expect(h.ask).toHaveBeenCalledOnce()
+    expect(h.ask.mock.calls[0]?.[0].reason).toContain('Bruma.html')
+    expect(h.ask.mock.calls[0]?.[0].reason).toContain('SHA-256')
+    expect(h.request).toHaveBeenCalledOnce()
+    const raw = JSON.parse(h.request.mock.calls[0]?.[0].body ?? '{}') as { raw: string }
+    const decoded = Buffer.from(raw.raw, 'base64url').toString('utf8')
+    expect(decoded).toContain('multipart/mixed')
+    const boundary = /boundary="([^"]+)"/u.exec(decoded)?.[1]
+    expect(boundary).toBeDefined()
+    const parts = decoded.split('--' + String(boundary))
+    expect(parts[1]).toContain('text/plain')
+    expect(Buffer.from(parts[1]?.split('\r\n\r\n')[1]?.trim() ?? '', 'base64').toString()).toBe(email.body)
+    expect(parts[2]).toContain('Content-Disposition: attachment; filename="Bruma.html"')
+    expect(Buffer.from(parts[2]?.split('\r\n\r\n')[1]?.trim() ?? '', 'base64').toString()).toBe(attachedWebsite)
+  } finally { await h.ctx.fiber.dispose() }
+})
+it.each(['rejected', 'unavailable', undefined] as const)('never dispatches attachments without approval %s', async (approval) => {
+  const h = await guardedWorkspace(approval, '{"id":"fixture-sent"}', attachmentEvents())
+  try {
+    expect((await h.execute('gmail_send', attachmentArgs)).isError).toBe(true)
+    expect(h.request).not.toHaveBeenCalled()
+  } finally { await h.ctx.fiber.dispose() }
+})
+it('rejects missing, changed, unknown or body-pasted attachments without sending or silently retrying', async () => {
+  const events=attachmentEvents()
+  const h=await guardedWorkspace('allowed-once', '{"id":"fixture-sent"}', events, () => { events.splice(1, 1) })
+  try {
+    for (const args of [email, { ...attachmentArgs, attachment_artifact_ids: ['missing'] }, { ...attachmentArgs, body: attachedWebsite }]) {
+      expect((await h.execute('gmail_send', args)).isError).toBe(true)
+    }
+    expect(h.ask).not.toHaveBeenCalled()
+    expect((await h.execute('gmail_send', attachmentArgs)).isError).toBe(true)
+    expect(h.ask).toHaveBeenCalledOnce()
+    expect(h.request).not.toHaveBeenCalled()
+  } finally { await h.ctx.fiber.dispose() }
 })

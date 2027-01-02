@@ -2,6 +2,7 @@
 
 import type { Branded } from '@phoenix-ai/dsh-brand'
 import type { SessionId } from '@phoenix-ai/dsh-session'
+import type { VerifiedMailAttachment } from '@phoenix-ai/dsh-tools'
 
 /** Opaque provider message identity. */
 export type MailMessageId = Branded<'MailMessageId'>
@@ -59,6 +60,8 @@ export interface MailOutgoingMessage extends MailOutgoingOwnership {
   readonly inboxId: string
   readonly subject: string
   readonly text: string
+  /** Versioned owner-only attachment outbox; absent in ordinary/scheduled mail. */
+  readonly attachments?: readonly VerifiedMailAttachment[]
 }
 /** Provider confirmation, distinct from mail merely queued locally. */
 export interface MailDelivery { readonly messageId: MailMessageId; readonly threadId: MailThreadId }
