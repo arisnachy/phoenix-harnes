@@ -204,10 +204,102 @@ it('presents a focused Fénix missions workspace and does not preconfigure goals
   const view = render(<TaskCenter connection={{ rpc: { call } }} onClose={vi.fn()} companion />)
   await screen.findByText('Observación residente · Residente')
   expect(screen.queryByText('Tarea de Kira')).toBeNull()
-  expect(screen.getByText('Objetivos propios y resultados comprobables')).toBeTruthy()
+  expect(screen.getByText('Supervisión, exploración y resultados comprobables')).toBeTruthy()
   expect((view.container.querySelector('[data-companion="true"]') as HTMLElement).style.insetInlineStart).toBe('0px')
   fireEvent.click(screen.getByRole('button', { name: 'Explorar' }))
   expect(screen.getByText('Exploración por iniciativa propia')).toBeTruthy()
   expect(screen.queryByText('Vigilar precios y ofertas')).toBeNull()
   expect(call.mock.calls.every(args => args[1] === 'list')).toBe(true)
+})
+
+const supervisorReceipt = JSON.stringify({ identity: 'finix', tools: 802, capabilities: 955, degraded: 0,
+  failed: 0, repeated: 0, due: 0, running: 0, memory: 'normal', next: 'observe' })
+const supervisorTask = { ...scheduled, id: 'supervisor', title: 'Finix vigilancia residente', createdBy: 'system',
+  executionPolicy: 'companion-resident', recurrence: { kind: 'interval', everyMs: 1800000 },
+  recentHistory: [{ status: 'completed', summary: supervisorReceipt, finishedAt: '2027-01-01T05:54:48.375Z' }] }
+const discoveryTask = { ...scheduled, id: 'discovery', title: 'Exploración de Fénix', executionPolicy: 'companion-local',
+  initiative: true, discovery: true }
+
+it('separates observation-only supervision from unactivated discovery and real missions', async () => {
+  const call = vi.fn().mockResolvedValue({ ok: true, value: [supervisorTask] })
+  const close = vi.fn()
+  render(<TaskCenter connection={{ rpc: { call } }} onClose={close} companion />)
+  await screen.findByText('Supervisor programado')
+  expect(screen.getByText('Exploración no activada')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Misiones (0)' })).toBeTruthy()
+  expect(screen.getByText('0 activas · 0 en total')).toBeTruthy()
+  expect(screen.getByText(/No hay una misión propuesta/)).toBeTruthy()
+  expect(screen.queryByText(/Próxima iniciativa propuesta/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Explorar autonomía' }))
+  expect(screen.getByRole('button', { name: 'Volver al chat para activar' })).toBeTruthy()
+  expect(close).not.toHaveBeenCalled()
+  expect(call.mock.calls.every(args => args[1] === 'list')).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Historial' }))
+  expect(screen.getByText('Supervisión, no ejecutó una misión')).toBeTruthy()
+})
+
+it.each([
+  ['scheduled', 'Exploración activa'],
+  ['paused', 'Exploración pausada'],
+  ['failed', 'Exploración bloqueada'],
+] as const)('reports exploration state %s without counting its unchosen mission', async (status, label) => {
+  const call = vi.fn().mockResolvedValue({ ok: true, value: [{ ...discoveryTask, status }, supervisorTask] })
+  render(<TaskCenter connection={{ rpc: { call } }} onClose={vi.fn()} companion />)
+  await screen.findByText(label)
+  expect(screen.getByRole('button', { name: 'Misiones (0)' })).toBeTruthy()
+  expect(screen.getByText('Aún no ha elegido una misión')).toBeTruthy()
+  expect(screen.queryByText('Objetivos elegidos por Fénix')).toBeNull()
+})
+
+it('counts a real owner mission and selected autonomous experiment, not the supervisor', async () => {
+  const call = vi.fn().mockResolvedValue({ ok: true, value: [supervisorTask,
+    { ...scheduled, title: 'Tarea delegada', executionPolicy: 'companion-local' },
+    { ...discoveryTask, nextExperiment: { title: 'Prueba de inventario', next: 'Comparar fixtures del inventario.', state: 'pending', attempts: 0 } }] })
+  render(<TaskCenter connection={{ rpc: { call } }} onClose={vi.fn()} companion />)
+  await screen.findByText('2 activas · 2 en total')
+  expect(screen.getByRole('button', { name: 'Misiones (2)' })).toBeTruthy()
+})
+
+it('never interprets a failed or invalid supervisor history as completed work', async () => {
+  const call = vi.fn().mockResolvedValue({ ok: true, value: [{ ...supervisorTask, status: 'failed', recentHistory: [
+    { status: 'completed', summary: '{INVALID_JSON}', finishedAt: '2027-01-01T05:00:00.000Z' },
+    { status: 'failed', summary: supervisorReceipt, error: 'private error', finishedAt: '2027-01-01T05:54:48.375Z' },
+  ] }] })
+  render(<TaskCenter connection={{ rpc: { call } }} onClose={vi.fn()} companion />)
+  await screen.findByText('Supervisor fallido')
+  fireEvent.click(screen.getByRole('button', { name: 'Historial' }))
+  expect(screen.getByText('Supervisión fallida')).toBeTruthy()
+  expect(screen.getByText('Supervisión sin resultado verificable')).toBeTruthy()
+  expect(screen.queryByText(/private error|INVALID_JSON|no ejecutó una misión/)).toBeNull()
+})
+
+it('shows unknown states and never offers activation on an unverified ledger', async () => {
+  const call = vi.fn().mockResolvedValue({ ok: false, error: { message: 'Connection error' } })
+  render(<TaskCenter connection={{ rpc: { call } }} onClose={vi.fn()} companion />)
+  await screen.findByRole('alert')
+  expect(screen.getByText('Supervisor no confirmado')).toBeTruthy()
+  expect(screen.getByText('Exploración no confirmada')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Explorar autonomía' })).toBeNull()
+})
+
+it.each([['running', 'Supervisor en ejecución'], ['paused', 'Supervisor pausado']] as const)('keeps supervisor %s separate from mission counts', async (status, label) => {
+  const call = vi.fn().mockResolvedValue({ ok: true, value: [{ ...supervisorTask, status }] })
+  render(<TaskCenter connection={{ rpc: { call } }} onClose={vi.fn()} companion />)
+  await screen.findByText(label)
+  expect(screen.getByRole('button', { name: 'Misiones (0)' })).toBeTruthy()
+})
+
+it('does not infer an objective from invalid metadata or activate duplicate discovery runners', async () => {
+  const broken = { ...discoveryTask, nextExperiment: { title: 'Fake', next: 'Invalid', state: 'pending', attempts: 99 } }
+  const call = vi.fn().mockResolvedValue({ ok: true, value: [broken, supervisorTask] })
+  render(<TaskCenter connection={{ rpc: { call } }} onClose={vi.fn()} companion />)
+  await screen.findByText('Exploración no confirmada')
+  expect(screen.getByText('Estado de misión no confirmado')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Explorar autonomía' })).toBeNull()
+  expect(screen.queryByText('Objetivos elegidos por Fénix')).toBeNull()
+  call.mockResolvedValue({ ok: true, value: [discoveryTask, { ...discoveryTask, id: 'duplicate', status: 'running' }] })
+  fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }))
+  await waitFor(() => { expect(screen.queryByText('Estado de misión no confirmado')).toBeNull() })
+  expect(screen.getByText('Exploración no confirmada')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Explorar autonomía' })).toBeNull()
 })

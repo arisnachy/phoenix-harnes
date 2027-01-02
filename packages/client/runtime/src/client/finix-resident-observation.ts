@@ -97,7 +97,10 @@ export function presentFinixResidentObservation(summary: string): FinixResidentP
     const memoryLabel = memory === 'normal' ? 'normal' : memory === 'pressure' ? 'bajo presión' : 'desconocida'
     const reviews = pendingReviewCount(v.pendingReviews)
     const pending = reviews > 0 ? ` Revisiones pendientes: ${reviews}. Permanecen disponibles para revisión.` : ''
-    const detail = `Memoria: ${memoryLabel}. Fallos recientes: ${failed} (${repeated} repetidos); vencidas: ${due}; en ejecución: ${running}. Próxima iniciativa propuesta: ${action}.${pending}`
+    const proposal = next === 'observe' ? 'No hay una misión propuesta.'
+      : initiative === undefined ? 'Próxima revisión indicada, pendiente de confirmación: ' + action + '.'
+        : 'Revisión propuesta, no ejecutada: ' + action + '.'
+    const detail = `Memoria: ${memoryLabel}. Fallos recientes: ${failed} (${repeated} repetidos); vencidas: ${due}; en ejecución: ${running}. Supervisión sin ejecución de una misión. ${proposal}${pending}`
     const cardInventory = inventoryDetail.replace(/^Inventario parcial, pendiente de confirmación: /u, 'Pendiente de confirmación. ')
       .replace(/^Inventario reducido: /u, '')
     return {
