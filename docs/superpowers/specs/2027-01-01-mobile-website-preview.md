@@ -27,8 +27,10 @@ privacy states and dismissal on permission loss.
 
 This is a static page preview, not interactive Desktop Canvas parity. JavaScript
 calculators, scripted navigation, generated forms and other interactive Canvas
-behavior may be inert. No actual physical phone or emulator render, APK signing,
-update or installation has been qualified by this candidate.
+behavior may be inert. An actual synthetic Android emulator rendered the signed 0.30 APK after
+upgrading 0.29 in a disposable QA user while preserving the original synthetic
+device identity (one pairing, continued signed session reads). No physical-phone
+installation or production publication has been performed.
 
 ## Next increment: interactive parity
 
@@ -54,3 +56,24 @@ update or installation has been qualified by this candidate.
    verify updating preserves pairing and establish exact MAIN/STABLE/Desktop
    parity. Do not claim interactivity or physical-phone success without
    evidence.
+
+## Qualification evidence, 2027-01-01
+
+- 28 focused Host tests and the Java attachment/locale probes passed.
+- Full Android SDK 35 compilation and v3 signature verification passed.
+- VersionCode 30 / versionName 0.30 APK SHA-256 is
+  99401383de735a3662a0959dc3ce8ed884e043ed2481d837fbd2e1b6f8fbf886.
+- The exact official signer remained
+  601fbb51b7e49cc1ce4c2e0a6c05af58da933aecfa424410c061c72ee64b67a6.
+- Actual 0.29 → 0.30 upgrade retained one synthetic pairing and continued
+  authenticated reads with the same device. The WebView rendered the real
+  CSS and embedded raster from the fixture artifact, not source text.
+- The actual dialog window had SECURE before the user enabled test captures.
+  After enabling the existing screenshot option, the screenshot was captured:
+  FC136D430D902BFA7C6B8227F97FC3B01EBEFE46FC1CFCE5D937E61B6FFD905D.
+- Script canary remained blocked, tapping the synthetic external link did not
+  navigate, and the loopback external network canary recorded zero connections.
+- Download/share controls were present; their live action and the permission/
+  visibility-loss dialog dismissal exercise remain pending. The 6-GiB
+  free-memory guard stopped the emulator before those optional actions;
+  existing export transport was not replaced. No physical phone was used.
