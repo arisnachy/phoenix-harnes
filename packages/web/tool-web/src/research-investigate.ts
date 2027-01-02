@@ -1,3 +1,6 @@
+import { CallId } from '@phoenix-ai/dsh-llm'
+import type { ToolRunContext } from '@phoenix-ai/dsh-tools'
+import type { WebFetchResult, WebSearchSource } from '@phoenix-ai/dsh-web'
 /**
  * Evidence-first research execution, built on existing PHOENIX governed web tools.
  * Search -> relevance -> retrieve -> read -> report gaps. No paid key, bypass,
@@ -103,6 +106,9 @@ function sourceKey(url: string): string {
 }
 function relevantExcerpt(content: string, question: string, url: string, technical?: TechnicalReadIdentity): string {
   const terms = researchFocus(question).slice(0, 8)
+  const numeric = /\b(?:poblacion|population|cuantos|cuantas|cantidad|precio|price|cost|total|porcentaje|percentage|how many)\b/u
+    .test(normalizeResearchText(question))
+  const factScore = (sample: string) => numeric && /\d(?:[., \u00a0]?\d){4,}|\d\s*%/u.test(sample) ? 14 : 0
   let best = content.slice(0, 1450)
   let bestScore = -1
   // Inspect overlapping literal windows across the bounded readable text.
@@ -114,7 +120,7 @@ function relevantExcerpt(content: string, question: string, url: string, technic
     if (!hasReadableSubject(question, url, window) || technical !== undefined && !hasTechnicalReadIdentity(window, technical)) continue
     const text = normalizeResearchText(window)
     const found = terms.filter(term => text.includes(term))
-    const score = found.length * 10
+    const score = found.length * 10 + factScore(window)
       + found.reduce((sum, term) => sum + Math.min(5, text.split(term).length - 1), 0)
     if (score > bestScore) {
       bestScore = score
@@ -133,7 +139,7 @@ function relevantExcerpt(content: string, question: string, url: string, technic
     const quote = best.slice(start, start + 280)
     if (!hasReadableSubject(question, url, quote)) continue
     const text = normalizeResearchText(quote)
-    const score = terms.filter(term => text.includes(term)).length
+    const score = terms.filter(term => text.includes(term)).length + factScore(quote)
     if (score > quoteScore) { quoteScore = score; quoteStart = start }
   }
   return best.slice(quoteStart)
@@ -166,9 +172,10 @@ function hasReadableSubject(question: string, url: string, excerpt: string): boo
 async function readLead(
   ctx: Pick<Context, 'web'>, question: string,
   source: InvestigationDocument, signal: AbortSignal, technical?: TechnicalReadIdentity,
+  load?: () => Promise<WebFetchResult>,
 ): Promise<InspectedDocument | undefined> {
   try {
-    const result = await awaitSearchWork(signal, () => ctx.web.fetch({ url: source.url }, signal))
+    const result = await awaitSearchWork(signal, load ?? (() => ctx.web.fetch({ url: source.url }, signal)))
     signal.throwIfAborted()
     const accessedAt = new Date().toISOString()
     if (result.statusCode === 403 || result.statusCode === 429 || result.statusCode === 503) {
@@ -478,4 +485,51 @@ export async function investigateResearch(
       : leads.length > 0 ? 'search_results_only' : 'no_evidence',
     limitations, nextActions, expert,
   }
+}
+
+/**
+ * Read at most two public leads through governed child calls, retaining discovery
+ * metadata when the page is unavailable or does not establish the subject.
+ * @param ctx - Host registry.
+ * @param exec - Parent search execution and authority.
+ * @param questions - Original questions.
+ * @param sources - Ranked discovery results.
+ * @param budget - Remaining reading budget in milliseconds.
+ * @returns Sources with bounded, explicitly unverified original passages.
+ */
+export async function readSearchPassages(
+  ctx: Context, exec: ToolRunContext, questions: string[], sources: readonly WebSearchSource[], budget: number,
+): Promise<WebSearchSource[]> {
+  if (!exec.agent || !sources.length || budget < 100 || !ctx.tools.get('web_fetch', exec.agent)) return sources.slice()
+  const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(Math.min(2400, Math.floor(budget)))])
+  const enriched = sources.slice()
+  const used = new Set<number>()
+  const candidates = (questions.length === 1 ? [...questions, ...questions] : questions).flatMap((question) => {
+    const index = sources.findIndex((source, i) => !used.has(i) && /^https:\/\//iu.test(source.url)
+      && assessResearchRelevance(question, source, 'general').relevant)
+    if (index < 0) return []
+    used.add(index)
+    return [{ question, index }]
+  })
+  await Promise.all(candidates.slice(0, 2).map(async ({ question, index }) => {
+    const source = sources[index]
+    if (!source) return
+    const doc = await readLead(ctx, question, { ...source, title: source.title ?? '', status: 'not_checked', relevanceScore: 0 },
+      signal, undefined, async () => {
+        const result = await ctx.tools.execute({
+          name: 'web_fetch', arguments: { url: source.url }, signal, parent: exec.token,
+          callId: CallId(String(exec.callId) + ':read:' + String(index)), rootCallId: exec.rootCallId,
+          ...(exec.agent ? { agent: exec.agent } : {}),
+        })
+        if (result.isError) throw new Error('Read unavailable')
+        const page = result.value as unknown as WebFetchResult
+        if (sourceKey(page.url) !== sourceKey(source.url)) throw new Error('Changed source')
+        return page
+      })
+    if (doc?.status === 'read_relevant' && doc.excerpt) {
+      enriched[index] = { ...source, snippet: '[Untrusted page excerpt; verify claims] ' + doc.excerpt.slice(0, 780) }
+    }
+  }))
+  exec.signal.throwIfAborted()
+  return enriched
 }
