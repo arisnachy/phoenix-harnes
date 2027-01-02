@@ -18,5 +18,6 @@ final class AttachmentFilePolicy {
         return java.util.Arrays.asList("image/png","image/jpeg","image/jpg","image/webp","image/gif","image/bmp","image/heic","image/heif","image/avif").contains(type);
     }
     static boolean inlineImage(String type,long bytes){return raster(type)&&bytes>0&&bytes<=32L*1024*1024;}
-    static boolean nativePreview(String type){return raster(type)||type.startsWith("text/")||type.startsWith("audio/")||type.startsWith("video/")||type.equals("application/pdf");}
+    static boolean webPreview(String type){return "text/html".equals(type)||"application/vnd.phoenix.website+html".equals(type)||"application/vnd.phoenix.canvas+html".equals(type);}
+    static boolean nativePreview(String type){return webPreview(type)||raster(type)||type.startsWith("text/")||type.startsWith("audio/")||type.startsWith("video/")||type.equals("application/pdf");}
 }
