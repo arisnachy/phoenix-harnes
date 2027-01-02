@@ -36,6 +36,7 @@ interface Task {
   readonly initiative?: true
   readonly discovery?: true
   readonly nextExperiment?: NextExperiment
+  readonly experimentUnknown?: true
   readonly instruction?: string
   readonly catchUp?: 'latest' | 'all' | 'skip'
   readonly status: TaskStatus
@@ -101,7 +102,7 @@ function decodeTasks(value: unknown): Task[] {
           ...(entry.error === undefined ? {} : { error: entry.error }) }))
       : []
     const safeHistory = raw.executionPolicy === 'companion-resident' ? history.map((entry) => {
-      const residentObservation = entry.summary === undefined ? undefined : presentFinixResidentObservation(entry.summary)
+      const residentObservation = entry.status !== 'completed' || entry.error !== undefined || entry.summary === undefined ? undefined : presentFinixResidentObservation(entry.summary)
       return { status: entry.status, finishedAt: entry.finishedAt,
         ...(residentObservation === undefined ? {} : { residentObservation, summary: residentObservation.summary }),
         ...(entry.error === undefined ? {} : { error: 'La observación residente no concluyó.' }) }
@@ -120,6 +121,8 @@ function decodeTasks(value: unknown): Task[] {
       ...(initiative && raw.discovery === true && raw.createdBy === 'user' && raw.executionPolicy === 'companion-local'
         && raw.delivery === 'work' ? { discovery: true as const } : {}),
       ...(experiment === undefined ? {} : { nextExperiment: experiment }),
+      ...(initiative && raw.nextExperiment !== undefined && experiment === undefined
+        && raw.status !== 'cancelled' && raw.status !== 'completed' ? { experimentUnknown: true as const } : {}),
       ...(raw.nativeReminder===true?{ nativeReminder:true as const }:{}),
       ...(raw.catchUp === 'latest' || raw.catchUp === 'all' || raw.catchUp === 'skip' ? { catchUp: raw.catchUp } : {}),
       recentHistory: safeHistory,
@@ -155,6 +158,41 @@ function recurrenceLabel(rec: Recurrence): string {
 const LABELS: Record<TaskStatus, string> = {
   scheduled: 'Programada', running: 'Ejecutándose', completed: 'Completada',
   failed: 'Fallida', paused: 'Pausada', cancelled: 'Cancelada',
+}
+
+function isResident(task: Task): boolean { return task.executionPolicy === 'companion-resident' }
+function isActive(task: Task): boolean { return task.status === 'scheduled' || task.status === 'running' }
+function isMission(task: Task): boolean {
+  return !isResident(task) && (!task.discovery || task.nextExperiment !== undefined)
+}
+function residentHistoryLabel(entry: Task['recentHistory'][number]): string {
+  if (entry.status === 'failed') return 'Supervisión fallida'
+  if (entry.status !== 'completed') return 'Estado de supervisión no confirmado'
+  return entry.residentObservation === undefined ? 'Supervisión sin resultado verificable' : 'Supervisión, no ejecutó una misión'
+}
+function controlStatus(tasks: readonly Task[], kind: 'supervisor' | 'discovery', confirmed: boolean): string {
+  if (!confirmed) return kind === 'supervisor' ? 'Supervisor no confirmado' : 'Exploración no confirmada'
+  const matching = tasks.filter(task => kind === 'supervisor' ? isResident(task) : task.discovery === true)
+  const current = matching.filter(task => isActive(task) || task.status === 'paused' || task.status === 'failed')
+  if (current.length > 1) return kind === 'supervisor' ? 'Supervisor no confirmado' : 'Exploración no confirmada'
+  const task = current[0]
+  if (task === undefined) {
+    if (kind === 'supervisor') return matching.length === 0 ? 'Supervisor no registrado' : 'Supervisor inactivo'
+    return matching.length === 0 ? 'Exploración no activada' : 'Exploración inactiva'
+  }
+  if (kind === 'supervisor') {
+    switch (task.status) {
+      case 'scheduled': return 'Supervisor programado'
+      case 'running': return 'Supervisor en ejecución'
+      case 'paused': return 'Supervisor pausado'
+      case 'failed': return 'Supervisor fallido'
+      default: return 'Supervisor no confirmado'
+    }
+  }
+  if (task.experimentUnknown === true) return 'Exploración no confirmada'
+  if (task.status === 'paused') return 'Exploración pausada'
+  if (task.status === 'failed' || task.nextExperiment?.state === 'blocked') return 'Exploración bloqueada'
+  return 'Exploración activa'
 }
 
 function scheduleRecurrence(frequency: string, minutes: number, timezone: string): Recurrence {
@@ -321,7 +359,12 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
       : task.status === 'paused' || task.status === 'failed' ? 1 : 2
     return active(left) - active(right) || Date.parse(left.nextRunAt) - Date.parse(right.nextRunAt)
   })
-  const activeCount = tasks.filter(task => task.status === 'scheduled' || task.status === 'running').length
+  const missions = companion ? tasks.filter(isMission) : tasks
+  const activeCount = missions.filter(task => isActive(task) && (!companion
+    || (task.discovery ? task.nextExperiment?.state === 'pending' : task.nextExperiment?.state !== 'blocked'))).length
+  const ledgerConfirmed = !loading && error === ''
+  const supervisorStatus = controlStatus(tasks, 'supervisor', ledgerConfirmed)
+  const discoveryStatus = controlStatus(tasks, 'discovery', ledgerConfirmed)
 
   const visible = ordered.filter((task) => {
     const active = task.status === 'scheduled' || task.status === 'running'
@@ -354,7 +397,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
         <header className={css.header}>
           <div>
             <h2 id="phoenix-tasks-title">{companion ? 'Misiones de Fénix' : 'Tareas'}</h2>
-            <p>{companion ? 'Objetivos propios y resultados comprobables' : 'Delega trabajos y recupera tu tiempo.'}</p>
+            <p>{companion ? 'Supervisión, exploración y resultados comprobables' : 'Delega trabajos y recupera tu tiempo.'}</p>
           </div>
           <div className={css.headerActions}>
             {!companion && <button type="button" className={css.refresh} onClick={openSettings}>⚙ Configuración</button>}
@@ -366,7 +409,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
           <button type="button" aria-pressed={view === 'explore'} onClick={() => { setView('explore') }}>
             {companion && <PhoenixUiIcon name="sparkles" size={18} tone="neutral" />}Explorar</button>
           <button type="button" aria-pressed={view === 'tasks'} onClick={() => { setView('tasks') }}>
-            {companion && <PhoenixUiIcon name="target" size={18} tone="neutral" />}{companion ? 'Misiones' : 'Mis tareas'} ({tasks.length})</button>
+            {companion && <PhoenixUiIcon name="target" size={18} tone="neutral" />}{companion ? 'Misiones' : 'Mis tareas'} ({companion && !ledgerConfirmed ? '—' : missions.length})</button>
           <button type="button" aria-pressed={view === 'history'} onClick={() => { setView('history') }}>
             {companion && <PhoenixUiIcon name="clock" size={18} tone="neutral" />}Historial</button>
         </nav>
@@ -440,19 +483,22 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
                 +'las pendientes al reiniciarse; para ejecutarlas puntualmente debe permanecer activo o contar con un servicio externo.'}</p>
             </form>
           </div>}
-          {(view === 'explore' || (view === 'tasks' && !loading && tasks.length === 0)) && <div className={css.explore}>
+          {(view === 'explore' || (view === 'tasks' && !companion && !loading && tasks.length === 0)) && <div className={css.explore}>
             {companion ? <div className={css.discoveryOverview}>
               <div className={css.discoveryIcon}><PhoenixUiIcon name="sparkles" size={27} tone="neutral" /></div>
               <div>
                 <h3>Exploración por iniciativa propia</h3>
-                <p>Fénix detecta oportunidades y elige sus propios objetivos. Prueba ideas, conserva el progreso
-                  y presenta resultados; no necesita una lista de misiones prefabricadas.</p>
-                {tasks.some(task => task.discovery && ['scheduled', 'running', 'paused', 'failed'].includes(task.status))
-                  ? <button type="button" className={css.refresh} onClick={() => { setView('tasks'); setFilter('all'); setSearch('') }}>
-                    Ver el estado de la exploración</button>
-                  : <><p className={css.discoveryHint}>En el chat, pide «Activa la exploración autónoma de Fénix».
-                    Se mostrará una revisión única del alcance antes de iniciar.</p>
-                  <button type="button" className={css.refresh} onClick={onClose}>Volver al chat para activar</button></>}
+                <p>Al autorizar la exploración, Fénix puede detectar oportunidades, elegir objetivos y probar ideas
+                  dentro del alcance aprobado. La supervisión por sí sola no inicia esos trabajos.</p>
+                <p className={css.discoveryHint}>{discoveryStatus}</p>
+                {!ledgerConfirmed || discoveryStatus === 'Exploración no confirmada'
+                  ? <p className={css.discoveryHint}>Actualiza el estado para comprobar si existe una autorización.</p>
+                  : tasks.some(task => task.discovery && ['scheduled', 'running', 'paused', 'failed'].includes(task.status))
+                    ? <button type="button" className={css.refresh} onClick={() => { setView('tasks'); setFilter('all'); setSearch('') }}>
+                      Ver el estado de la exploración</button>
+                    : <><p className={css.discoveryHint}>En el chat, pide «Activa la exploración autónoma de Fénix».
+                      Se mostrará una revisión única del alcance antes de iniciar.</p>
+                    <button type="button" className={css.refresh} onClick={onClose}>Volver al chat para activar</button></>}
                 <button type="button" className={css.refresh} onClick={startCreate}>Delegar una tarea concreta</button>
               </div>
             </div> : <>
@@ -474,17 +520,34 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
             {loading ? <p className={css.empty}>Cargando tareas…</p>
               : history.length === 0 ? <p className={css.empty}>Todavía no hay ejecuciones registradas.</p> : <ul className={css.list}>
                 {history.map(({ task, entry }, index) => <li key={`${task.id}:${entry.finishedAt}:${index}`} className={css.task}>
-                  <div className={css.taskTop}><strong>{task.title}</strong><span>{entry.status}</span></div>
+                  <div className={css.taskTop}><strong>{task.title}</strong>
+                    <span>{isResident(task) ? residentHistoryLabel(entry) : entry.status}</span>
+                  </div>
                   <p className={css.next}>{dateLabel(entry.finishedAt)}</p>
-                  <p className={css.history}>{entry.summary ?? entry.error ?? entry.status}</p>
+                  <p className={css.history}>{entry.summary ?? entry.error ?? (isResident(task) ? 'Sin evidencia de una misión ejecutada.' : entry.status)}</p>
                 </li>)}
               </ul>}
           </div>}
           {view === 'tasks' && <div className={css.tasks}>
             <div className={css.taskHeading}>
-              <div><h3>{companion ? 'Misiones y actividad' : 'Mis automatizaciones'}</h3><span>{activeCount} activas · {tasks.length} en total</span></div>
+              <div><h3>{companion ? 'Misiones y actividad' : 'Mis automatizaciones'}</h3><span>{companion && !ledgerConfirmed
+                ? 'Estado de misiones no confirmado' : `${activeCount} activas · ${missions.length} en total`}</span></div>
               <button type="button" className={css.refresh} onClick={() => { void refresh() }}>Actualizar</button>
             </div>
+            {companion && <section className={css.autonomyOverview} aria-label="Estado de la autonomía">
+              <div>
+                <span>Supervisor</span><strong>{supervisorStatus}</strong>
+                <p>Revisa el sistema en ciclos; no equivale a ejecutar misiones.</p>
+              </div>
+              <div>
+                <span>Exploración autónoma</span><strong>{discoveryStatus}</strong>
+                <p>La elección de objetivos necesita un alcance autorizado.</p>
+                {ledgerConfirmed && discoveryStatus !== 'Exploración no confirmada'
+                  && <button type="button" className={css.refresh} onClick={() => { setView('explore') }}>Explorar autonomía</button>}
+              </div>
+            </section>}
+            {companion && ledgerConfirmed && missions.length === 0 && tasks.length > 0
+              && <p className={css.empty}>No hay misiones registradas; la supervisión no se cuenta como una misión.</p>}
             {tasks.length > 0 && <div className={css.filters}>
               <input aria-label="Buscar tareas" placeholder="Buscar tareas…" value={search} onChange={(event) => { setSearch(event.target.value) }} />
               <select aria-label="Filtrar tareas" value={filter} onChange={(event) => { setFilter(event.target.value) }}>
@@ -493,72 +556,83 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
               </select>
             </div>}
             {loading ? <p className={css.empty}>Cargando tareas…</p>
-              : ordered.length === 0 ? <p className={css.empty}>
-                {companion ? 'Aún no hay misiones de Fénix.' : 'Aún no hay tareas. Puedes crear una aquí o pedirle a Kira que programe alguna por ti.'}
-              </p>
-                : visible.length === 0 ? <p className={css.empty}>No hay tareas que coincidan con el filtro.</p>
-                  : <ul className={css.list} data-initiative-grid={visible.every(task => task.initiative === true)}>
-                    {visible.map((task) => {
-                      const latest = task.recentHistory[task.recentHistory.length - 1]
-                      return <li key={task.id} className={css.task}>
-                        <div className={css.taskTop}>
-                          <strong>{task.title}{task.executionPolicy === 'companion-local' ? ' · Fénix local' : task.executionPolicy === 'companion-resident' ? ' · Residente' : ''}</strong>
-                          <span className={css.status} data-status={task.status}>{LABELS[task.status]}</span>
-                        </div>
-                        <div className={css.meta}>
-                          <span>{task.discovery ? 'Exploración autorizada por ti' : task.createdBy === 'user' ? 'Creada por ti'
-                            : task.createdBy === 'harness' ? 'Creada por Kira' : 'Sistema'}</span>
-                          {task.discovery && <span className={css.discoveryBadge}>Objetivos elegidos por Fénix</span>}
-                          <span>{recurrenceLabel(task.recurrence)}</span>
-                          <span>{task.delivery === 'work' ? 'Trabajo' : task.delivery === 'chat' ? 'Chat' : 'Correo'}</span>
-                        </div>
-                        <p className={css.next}>{task.initiative && task.status === 'paused' ? 'Sin ejecución hasta reanudar'
-                          : task.initiative && (task.status === 'cancelled' || task.status === 'completed') ? 'Sin próximas ejecuciones'
-                            : task.initiative && task.status === 'failed' ? 'Sin ejecución programada; revisa el bloqueo'
-                              : `Próxima ejecución: ${dateLabel(task.nextRunAt)}`}</p>
-                        {task.initiative && <div className={css.experiment} data-state={task.nextExperiment?.state ?? 'none'}>
-                          <div className={css.experimentTop}>
-                            <span>{task.nextExperiment?.state === 'pending' ? 'Pendiente de prueba'
-                              : task.nextExperiment?.state === 'observed' ? 'Experimento observado'
-                                : task.nextExperiment?.state === 'blocked' ? 'Prueba bloqueada'
-                                  : task.discovery ? 'Aún no ha elegido una misión' : 'Sin próxima prueba registrada'}</span>
-                            {task.nextExperiment && <span>{task.nextExperiment.attempts} de 3 intentos</span>}
-                          </div>
-                          {task.nextExperiment && <strong>{task.nextExperiment.title}</strong>}
-                          {task.nextExperiment?.state === 'pending' && <p>{task.nextExperiment.next}</p>}
-                          {task.nextExperiment?.state === 'observed' && <p>Observación registrada; no confirma una mejora instalada.</p>}
-                        </div>}
-                        {task.executionPolicy === 'companion-resident' && latest?.residentObservation ? <div className={css.residentObservation} data-state={latest.residentObservation.inventoryState}>
-                          <div className={css.residentHeader}>
-                            <strong>{latest.residentObservation.title}</strong>
-                            <time dateTime={latest.finishedAt}>Última revisión: {dateLabel(latest.finishedAt)}</time>
-                          </div>
-                          <div className={css.residentMetrics}>
-                            <span><b>{latest.residentObservation.tools}</b>Herramientas</span>
-                            <span><b>{latest.residentObservation.capabilities}</b>Capacidades</span>
-                          </div>
-                          <p>{latest.residentObservation.detail}</p>
-                        </div> : latest && <p className={css.history} title={latest.summary ?? latest.error ?? ''}>
-                          Último resultado: {latest.summary ?? latest.error ?? latest.status}
-                        </p>}
-                        <div className={css.actions}>
-                          {task.editable && <button type="button" disabled={busy || actingId !== null} onClick={() => { startEdit(task) }}>Editar</button>}
-                          {task.editable && task.status === 'scheduled' && <button type="button" disabled={actingId !== null} onClick={() => {
-                            if (window.confirm('Ejecutar la próxima ocurrencia ahora y recalcular la recurrencia desde este momento?')) void changeStatus(task.id, 'run-now')
-                          }}>Ejecutar ahora</button>}
-                          {(task.status === 'scheduled' || task.status === 'running')
+              : companion && !ledgerConfirmed ? <p className={css.empty}>No se puede confirmar el estado de las misiones.</p>
+                : ordered.length === 0 ? <p className={css.empty}>
+                  {companion ? 'Aún no hay misiones de Fénix.' : 'Aún no hay tareas. Puedes crear una aquí o pedirle a Kira que programe alguna por ti.'}
+                </p>
+                  : visible.length === 0 ? <p className={css.empty}>No hay tareas que coincidan con el filtro.</p>
+                    : (companion ? [
+                      { name: 'Misiones registradas', items: visible.filter(isMission) },
+                      { name: 'Exploración y control', items: visible.filter(task => !isResident(task) && !isMission(task)) },
+                      { name: 'Supervisión del sistema', items: visible.filter(isResident) },
+                    ] : [{ name: '', items: visible }]).filter(group => group.items.length > 0).map(group =>
+                      <section key={group.name} className={css.taskGroup}>
+                        {group.name !== '' && <h4>{group.name}</h4>}
+                        <ul className={css.list} data-initiative-grid={group.items.every(task => task.initiative === true)}>
+                          {group.items.map((task) => {
+                            const latest = task.recentHistory[task.recentHistory.length - 1]
+                            return <li key={task.id} className={css.task}>
+                              <div className={css.taskTop}>
+                                <strong>{task.title}{task.executionPolicy === 'companion-local' ? ' · Fénix local' : task.executionPolicy === 'companion-resident' ? ' · Residente' : ''}</strong>
+                                <span className={css.status} data-status={task.status}>{LABELS[task.status]}</span>
+                              </div>
+                              <div className={css.meta}>
+                                <span>{task.discovery ? 'Exploración autorizada por ti' : task.createdBy === 'user' ? 'Creada por ti'
+                                  : task.createdBy === 'harness' ? 'Creada por Kira' : 'Sistema'}</span>
+                                {task.discovery && task.nextExperiment !== undefined
+                                  && <span className={css.discoveryBadge}>Objetivos elegidos por Fénix</span>}
+                                <span>{recurrenceLabel(task.recurrence)}</span>
+                                <span>{task.delivery === 'work' ? 'Trabajo' : task.delivery === 'chat' ? 'Chat' : 'Correo'}</span>
+                              </div>
+                              <p className={css.next}>{(task.initiative || isResident(task)) && task.status === 'paused' ? 'Sin ejecución hasta reanudar'
+                                : (task.initiative || isResident(task)) && (task.status === 'cancelled' || task.status === 'completed') ? 'Sin próximas ejecuciones'
+                                  : (task.initiative || isResident(task)) && task.status === 'failed' ? 'Sin ejecución programada; revisa el bloqueo'
+                                    : `Próxima ejecución: ${dateLabel(task.nextRunAt)}`}</p>
+                              {task.initiative && <div className={css.experiment} data-state={task.nextExperiment?.state ?? 'none'}>
+                                <div className={css.experimentTop}>
+                                  <span>{task.nextExperiment?.state === 'pending' ? 'Pendiente de prueba'
+                                    : task.nextExperiment?.state === 'observed' ? 'Experimento observado'
+                                      : task.nextExperiment?.state === 'blocked' ? 'Prueba bloqueada'
+                                        : task.discovery && task.experimentUnknown === true ? 'Estado de misión no confirmado'
+                                          : task.discovery ? 'Aún no ha elegido una misión' : 'Sin próxima prueba registrada'}</span>
+                                  {task.nextExperiment && <span>{task.nextExperiment.attempts} de 3 intentos</span>}
+                                </div>
+                                {task.nextExperiment && <strong>{task.nextExperiment.title}</strong>}
+                                {task.nextExperiment?.state === 'pending' && <p>{task.nextExperiment.next}</p>}
+                                {task.nextExperiment?.state === 'observed' && <p>Observación registrada; no confirma una mejora instalada.</p>}
+                              </div>}
+                              {task.executionPolicy === 'companion-resident' && latest?.residentObservation ? <div className={css.residentObservation} data-state={latest.residentObservation.inventoryState}>
+                                <div className={css.residentHeader}>
+                                  <strong>{latest.residentObservation.title}</strong>
+                                  <time dateTime={latest.finishedAt}>Última revisión: {dateLabel(latest.finishedAt)}</time>
+                                </div>
+                                <div className={css.residentMetrics}>
+                                  <span><b>{latest.residentObservation.tools}</b>Herramientas</span>
+                                  <span><b>{latest.residentObservation.capabilities}</b>Capacidades</span>
+                                </div>
+                                <p>{latest.residentObservation.detail}</p>
+                              </div> : latest && <p className={css.history} title={latest.summary ?? latest.error ?? ''}>
+                                {isResident(task) ? residentHistoryLabel(latest) : 'Último resultado: ' + (latest.summary ?? latest.error ?? latest.status)}
+                              </p>}
+                              <div className={css.actions}>
+                                {task.editable && <button type="button" disabled={busy || actingId !== null} onClick={() => { startEdit(task) }}>Editar</button>}
+                                {task.editable && task.status === 'scheduled' && <button type="button" disabled={actingId !== null} onClick={() => {
+                                  if (window.confirm('Ejecutar la próxima ocurrencia ahora y recalcular la recurrencia desde este momento?')) void changeStatus(task.id, 'run-now')
+                                }}>Ejecutar ahora</button>}
+                                {(task.status === 'scheduled' || task.status === 'running')
                           && <button type="button" disabled={actingId !== null}
                             onClick={() => { void changeStatus(task.id, 'pause') }}>Pausar</button>}
-                          {(task.status === 'paused' || task.status === 'failed')
+                                {(task.status === 'paused' || task.status === 'failed')
                           && <button type="button" disabled={actingId !== null}
                             onClick={() => { void changeStatus(task.id, 'resume') }}>Reanudar</button>}
-                          {task.status !== 'cancelled' && task.status !== 'completed'
+                                {task.status !== 'cancelled' && task.status !== 'completed'
                           && <button type="button" disabled={actingId !== null}
                             onClick={() => { void changeStatus(task.id, 'cancel') }}>Cancelar</button>}
-                        </div>
-                      </li>
-                    })}
-                  </ul>}
+                              </div>
+                            </li>
+                          })}
+                        </ul>
+                      </section>)}
           </div>}
         </div>
       </section>
