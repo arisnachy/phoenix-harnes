@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "3cd21cdb4e0c6e3e6607dfabbc25c4d345a0ecb5",
-  "publishedAt": "2027-01-02T00:32:58Z",
+  "sourceCommit": "1e88e96d079d805963307b33ee7db49e85ea4f66",
+  "publishedAt": "2027-01-02T04:52:37Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,26 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "1e88e96d079d805963307b33ee7db49e85ea4f66",
+      "publishedAt": "2027-01-02T04:52:37Z",
+      "summary": "Merge pull request #2939 from arisnachy/fix/universal-search-qualification-20270102",
+      "prNumber": 2939,
+      "changes": [
+        "Improve project-scoped memory recall and add personal memory controls in Desktop (#2937)",
+        "Fix Android website previews and verified mail attachments (Mobile 0.30) (#2938)",
+        "Remove redundant guarded mobile artifact MIME assertion",
+        "Improve grounded search with bounded adaptive discovery and partial recovery",
+        "Enforce caller search constraints and exact model generations",
+        "Discover contextual short-code aliases through the public Wikidata API",
+        "Route interactive mini-app requests to native Canvas at first pass",
+        "Document contextual public alias discovery and ambiguity handling",
+        "Accept corroborated Wikidata aliases across display languages",
+        "Refresh generated search and native routing contracts",
+        "Qualify search cancellation and fixtures with strict typed lint"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "3cd21cdb4e0c6e3e6607dfabbc25c4d345a0ecb5",
       "publishedAt": "2027-01-02T00:32:58Z",
