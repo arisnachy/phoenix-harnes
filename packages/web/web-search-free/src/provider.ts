@@ -563,7 +563,16 @@ function discoveryPlan(query: string, expand: boolean) {
     ? /\b(?:capital|población|population) (?:de|of) ([\p{L}]+)(?=\s+(?:y|and)\b|[?.!,]?$)/iu.exec(query)?.[1]
     : undefined
   const place = location && !/^(?:la|los|las|el|the|un|una)$/iu.test(location) ? tokens(location)[0] : undefined
-  return { feed, terms, place, year, start, end, calendar, language, topic, news, single: words.length === 1 }
+  // A country, company or product name cannot stand in for the requested attribute.
+  const attributes = [
+    ['poblacion', 'habitantes', 'demografia', 'censo', 'population', 'inhabitants', 'demographics', 'census'],
+    ['capital', 'capitales', 'capitals'],
+    ['precio', 'precios', 'coste', 'costo', 'tarifas', 'price', 'prices', 'pricing', 'cost'],
+    ['temperatura', 'temperaturas', 'pronostico', 'weather', 'temperature', 'forecast'],
+    ['inflacion', 'inflation', 'ipc', 'cpi'],
+    ['desempleo', 'unemployment'],
+  ].filter(group => terms.some(term => group.includes(term)))
+  return { feed, terms, attributes, place, year, start, end, calendar, language, topic, news, single: words.length === 1 }
 }
 
 function parseFeed(xml: string, plan: ReturnType<typeof discoveryPlan>): SearchHit[] {
@@ -591,6 +600,7 @@ function rankDiscovery(hits: SearchHit[], plan: ReturnType<typeof discoveryPlan>
     const heading = new Set(tokens(hit.title))
     const text = new Set([...heading, ...tokens(hit.snippet ?? '')])
     const matched = plan.terms.filter(term => text.has(term))
+    if (plan.attributes.length && !plan.attributes.some(group => group.some(word => text.has(word)))) return []
     if (plan.place && url.hostname.endsWith('.wikipedia.org') && heading.has(plan.place) && heading.size > 1
       && !matched.some(term => term !== plan.place && heading.has(term)) && !heading.has('demografia')) return []
     if (plan.place && !text.has(plan.place)) return []
