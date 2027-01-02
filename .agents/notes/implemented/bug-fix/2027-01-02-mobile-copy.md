@@ -10,7 +10,9 @@ A single unsupported child exposed the entire panel as JSON. Normal polling only
 
 ## Decision
 
-Render read-only children individually. Request older public messages only for explicit copy actions.
+Render read-only children individually.
+Request older public messages only for explicit copy actions.
+Place the accessible copy icon after all message content, including figures.
 Use a signed session read cursor, preserve the binding, and discard incomplete downloads.
 Offer a user-selected text file when the clipboard is too small.
 
