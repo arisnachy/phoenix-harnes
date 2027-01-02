@@ -697,7 +697,7 @@
     - id: web-search-free
       name: '@phoenix-ai/dsh-web-search-free'
       config:
-        engines: [bing, duckduckgo, wikidata]
+        engines: [bing, duckduckgo, wikipedia, wikidata, news]
         timeoutMs: 8000
 
     # Public anonymous source retrieval for verifiable research. Never use
