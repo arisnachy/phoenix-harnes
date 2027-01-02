@@ -8,7 +8,7 @@ import { expect, it } from 'vitest'
 import { Context } from '@phoenix-ai/cordis'
 import AgentRegistry from '@phoenix-ai/dsh-agent'
 import AgentLoop from '@phoenix-ai/dsh-agent-loop'
-import LlmRuntime, { createUserMessage } from '@phoenix-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, type StreamChunk } from '@phoenix-ai/dsh-llm'
 import SessionStore, { SessionId } from '@phoenix-ai/dsh-session'
 import SystemPrompt from '@phoenix-ai/dsh-system-prompt'
 import ToolRuntime, { defineContentToolFixture } from '@phoenix-ai/dsh-tools'
@@ -19,6 +19,21 @@ const create = 'Crea un simulador interactivo de un péndulo con controles para 
 const revise = 'La prueba funcional de tu interfaz pasó. Corrige tu interfaz y entrega directamente la nueva versión funcional en Canvas.'
 const source = '<main><input type="range"><output>1</output></main>'
 const updated = '<main><input type="range"><output>2</output></main>'
+// Local Spanish/public text guards coalesce unpunctuated prose. Real
+// reasoning deltas pass through both guards and become canonical log events.
+function longReasoningResponse(): StreamChunk[] {
+  const reasoning = 'x'.repeat(1450)
+  return [
+    { type: 'block-start', index: 0, blockType: 'reasoning' },
+    ...Array.from(reasoning, (text): StreamChunk => ({ type: 'reasoning-delta', index: 0, text })),
+    { type: 'block-end', index: 0, block: { type: 'reasoning', text: reasoning } },
+    { type: 'block-start', index: 1, blockType: 'text' },
+    { type: 'text-delta', index: 1, text: 'Listo.' },
+    { type: 'block-end', index: 1, block: { type: 'text', text: 'Listo.' } },
+    { type: 'usage', usage: { inputTokens: 10, outputTokens: 1451 } },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ]
+}
 function artifactOf(meta: unknown): unknown {
   return meta !== null && typeof meta === 'object' && !Array.isArray(meta) && 'artifact' in meta ? meta.artifact : undefined
 }
@@ -74,7 +89,7 @@ it.each(['revision', 'revoked', 'website', 'unrelated', 'plugin', 'negated', 'co
   } finally { await ctx.fiber.dispose() }
 })
 
-it.each(['receipt', 'unrelated', 'inline-same', 'inline-other', 'multiple-canvas', 'forged'] as const)('native write and Canvas contextual revision: %s', async (mode) => {
+it.each(['receipt', 'unrelated', 'inline-same', 'inline-other', 'multiple-canvas', 'forged', 'long-stream-revision'] as const)('native write and Canvas contextual revision: %s', async (mode) => {
   const ctx = new Context()
   const dir = await mkdtemp(join(tmpdir(), 'canvas-revision-receipt-'))
   try {
@@ -109,7 +124,7 @@ it.each(['receipt', 'unrelated', 'inline-same', 'inline-other', 'multiple-canvas
         : { receipt_id: mode === 'forged' ? 'canvas:00000000-0000-0000-0000-000000000000' : handle }
       script.push(toolCallResponse('first-canvas', 'phoenix_canvas', { title: 'Pendulum', ...args, purpose: 'mini-app', continueAfterDisplay: true }))
       if (mode === 'multiple-canvas') script.push(toolCallResponse('extra-canvas', 'phoenix_canvas', { title: 'Other', html: updated, purpose: 'mini-app' }))
-      script.push(textResponse('Fixture settled.'))
+      script.push(mode === 'long-stream-revision' ? longReasoningResponse() : textResponse('Fixture settled.'))
     })
     agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: create }] }))
     await agent.whenIdle()
@@ -117,15 +132,20 @@ it.each(['receipt', 'unrelated', 'inline-same', 'inline-other', 'multiple-canvas
     const first = agent.session.events.find(event => event.type === 'tool/result' && event.data.message.source.callId === 'first-canvas')
     if (mode !== 'forged') expect(first).toMatchObject({ data: { meta: { artifact: { id: 'phoenix-canvas:first-canvas', data: mode === 'inline-other' ? updated : source } } } })
     else expect(first?.type === 'tool/result' ? artifactOf(first.data.meta) : undefined).toBeUndefined()
+    if (mode === 'long-stream-revision') {
+      const streamed = agent.session.events.filter(event => event.type === 'assistant/chunk'
+        && event.seq > (first?.seq ?? 0) && event.data.chunk.type === 'reasoning-delta')
+      expect(streamed.length).toBeGreaterThan(1400)
+    }
     const before = adapter.requests.length
     const boundary = agent.session.events.length
-    script.push(options => mode === 'receipt' && options.tools?.some(tool => tool.name === 'phoenix_canvas')
+    script.push(options => (mode === 'receipt' || mode === 'long-stream-revision') && options.tools?.some(tool => tool.name === 'phoenix_canvas')
       ? toolCallResponse('second-canvas', 'phoenix_canvas', { title: 'Revised', html: updated, purpose: 'mini-app' })
       : textResponse('Fixture finished.'))
     agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: mode === 'unrelated' ? 'Hola' : revise }] }))
     await agent.whenIdle()
-    expect(adapter.requests[before]?.tools?.map(tool => tool.name).includes('phoenix_canvas')).toBe(mode === 'receipt')
-    if (mode === 'receipt') expect(agent.session.events.slice(boundary).find(event => event.type === 'tool/result' && event.data.message.source.callId === 'second-canvas')).toMatchObject({ data: { meta: { artifact: { data: updated } } } })
+    expect(adapter.requests[before]?.tools?.map(tool => tool.name).includes('phoenix_canvas')).toBe(mode === 'receipt' || mode === 'long-stream-revision')
+    if (mode === 'receipt' || mode === 'long-stream-revision') expect(agent.session.events.slice(boundary).find(event => event.type === 'tool/result' && event.data.message.source.callId === 'second-canvas')).toMatchObject({ data: { meta: { artifact: { data: updated } } } })
     expect(agent.session.events.slice(boundary).some(event => event.type === 'tool/call' && event.data.name === 'tool_search')).toBe(false)
   } finally {
     await ctx.fiber.dispose()

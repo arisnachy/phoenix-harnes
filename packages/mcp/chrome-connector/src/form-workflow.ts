@@ -34,6 +34,7 @@ export interface BrowserFormWorkflowResult {
  * @param workflow - Bounded actions, checks and optional authorised submit.
  * @param evaluate - Existing per-tab CDP Runtime.evaluate client.
  * @param pause - Event-loop settling between reactive form phases.
+ * @param expectedClickUrl - Exact scoped CDP URL captured before this workflow; only click phases use it.
  * @returns One compact result without repeating a failed action or submit.
  */
 export async function runBrowserFormWorkflow(
@@ -41,6 +42,7 @@ export async function runBrowserFormWorkflow(
   evaluate: (expression: string) => Promise<unknown>,
   pause: (milliseconds: number) => Promise<void> = milliseconds =>
     new Promise(resolve => setTimeout(resolve, milliseconds)),
+  expectedClickUrl?: string,
 ): Promise<BrowserFormWorkflowResult> {
   const start = Date.now()
   let actionsCompleted = 0
@@ -50,6 +52,10 @@ export async function runBrowserFormWorkflow(
     ok, stage, actionsCompleted, checksPassed, submitted,
     receiptConfirmed: false, ...(reason ? { reason } : {}), durationMs: Date.now() - start,
   })
+
+  if (workflow.phases.some(phase => phase.some(action => action.operation === 'click')) && !expectedClickUrl) {
+    return result('actions', false, 'CLICK_DOCUMENT_EXPECTATION_REQUIRED')
+  }
 
   // Keep multi-stage interactions and every submission on the existing path.
   // A plain form can complete and re-read its fields without another CDP call.
@@ -73,7 +79,7 @@ export async function runBrowserFormWorkflow(
   }
 
   for (const [index, phase] of workflow.phases.entries()) {
-    const response = await evaluate(browserBatchExpression(phase)) as BatchResult
+    const response = await evaluate(browserBatchExpression(phase, expectedClickUrl)) as BatchResult
     actionsCompleted += response.completed
     if (!response.ok) return {
       ...result('actions', false, response.results[response.completed]?.reason ?? 'DOM_ACTION_FAILED'),

@@ -329,6 +329,7 @@ describe('tool-living', () => {
       permissions:string
     }
     expect(result.registeredToolNames).toContain('system_environment_inspect')
+    expect(result.registeredToolNames).toContain('system_hardware_inspect')
     expect(result.registeredToolNames).toContain('adaptive_app_execute_approved')
     expect(result.livingConnectors.find(item=>item.id==='warehouse-connector')?.declaredActions).toEqual(['get_stock'])
     expect(JSON.stringify(result)).not.toContain('sensitive-bearer-token')

@@ -544,6 +544,8 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   VoiceTranscript: 'extensions.md',
   VoiceTranscriptionRequest: 'extensions.md',
   VoiceTextToSpeechProvider: 'extensions.md',
+  ManufacturerLookupRequest: 'web.md',
+  ManufacturerLookupResult: 'web.md',
   WebFetchProvider: 'web.md',
   WebFetchRequest: 'web.md',
   WebFetchResult: 'web.md',

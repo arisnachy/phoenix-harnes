@@ -8,7 +8,7 @@ import { Context } from '@phoenix-ai/cordis'
 import { bindScopeParent, createScope, type Scope } from '@phoenix-ai/dsh-scope'
 import AgentRegistry from '@phoenix-ai/dsh-agent'
 import AgentLoop from '@phoenix-ai/dsh-agent-loop'
-import LlmRuntime, { createUserMessage } from '@phoenix-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, type StreamChunk } from '@phoenix-ai/dsh-llm'
 import SessionStore, { SessionId } from '@phoenix-ai/dsh-session'
 import SystemPrompt from '@phoenix-ai/dsh-system-prompt'
 import ToolRuntime from '@phoenix-ai/dsh-tools'
@@ -29,7 +29,7 @@ function artifactData(meta: unknown): string {
 
 it.each(['once', 'duplicate', 'stale', 'forged', 'revoked', 'cross-session', 'both', 'wrong-purpose',
   'restored-write', 'restored-canvas', 'restored-global', 'restored-during-write', 'unrelated', 'capture-failure', 'complete-failure',
-  'ancestor-restored', 'ancestor-during-write', 'ancestor-unrelated', 'ancestor-rebound'] as const)('native Canvas receipt: %s', async (mode) => {
+  'ancestor-restored', 'ancestor-during-write', 'ancestor-unrelated', 'ancestor-rebound', 'stream-happy', 'stream-repair'] as const)('native Canvas receipt: %s', async (mode) => {
   const dir = await mkdtemp(join(tmpdir(), 'canvas-real-receipt-'))
   const ctx = new Context()
   try {
@@ -91,7 +91,14 @@ it.each(['once', 'duplicate', 'stale', 'forged', 'revoked', 'cross-session', 'bo
         if (mode === 'ancestor-rebound') binding.rebind(replacement)
         if (mode === 'unrelated') agent.ctx.tools.restrict({ deny: ['read'] })()
         if (mode === 'capture-failure' || mode === 'complete-failure' || mode === 'restored-during-write' || mode === 'ancestor-during-write') { script.push(textResponse('write committed')); return }
-        if (mode === 'stale' || mode === 'cross-session') script.push(textResponse('written'))
+        if (mode === 'stream-happy' || mode === 'stream-repair') {
+          const response = toolCallResponse(mode === 'stream-happy' ? 'canvas-1' : 'missing-title', 'phoenix_canvas', {
+            ...(mode === 'stream-happy' ? { title: 'Fixture', continueAfterDisplay: true } : {}), purpose: 'mini-app', receipt_id: handle,
+          }, 'x'.repeat(460))
+          script.push(response.flatMap<StreamChunk>(chunk => chunk.type === 'text-delta'
+            ? Array.from(chunk.text, text => ({ ...chunk, text })) : [chunk]),
+          ...(mode === 'stream-repair' ? [call('canvas-1')] : []), call('canvas-2'), textResponse('done'))
+        } else if (mode === 'stale' || mode === 'cross-session') script.push(textResponse('written'))
         else script.push(call('canvas-1'), ...(mode === 'duplicate' ? [call('canvas-2')] : []), textResponse('done'))
       }
       if (exec.name === 'phoenix_canvas') {
@@ -119,8 +126,25 @@ it.each(['once', 'duplicate', 'stale', 'forged', 'revoked', 'cross-session', 'bo
     expect(writeText).toContain('Created file')
     if (mode === 'capture-failure' || mode === 'complete-failure' || mode === 'restored-during-write' || mode === 'ancestor-during-write') { expect(handle).toBe(''); expect(receipts).toEqual([]); return }
     expect(handle).toMatch(/^canvas:[a-f0-9-]{36}$/u)
-    expect(receipts).toEqual(mode === 'once' || mode === 'duplicate' || mode === 'unrelated' || mode === 'ancestor-unrelated' ? [hash(html)] : [])
-    expect(failures).toBe(mode === 'once' || mode === 'unrelated' || mode === 'ancestor-unrelated' ? 0 : 1)
+    const accepted = mode === 'once' || mode === 'duplicate' || mode === 'unrelated' || mode === 'ancestor-unrelated' || mode === 'stream-happy'
+    expect(receipts).toEqual(accepted ? [hash(html)] : [])
+    const noFailures = mode === 'once' || mode === 'unrelated' || mode === 'ancestor-unrelated'
+    expect(failures).toBe(noFailures ? 0 : mode === 'stream-repair' ? 3 : 1)
+    if (mode === 'stream-happy' || mode === 'stream-repair') {
+      const source = agent.session.events.find(event => event.type === 'tool/call' && event.data.callId === 'write-1')
+      const valid = agent.session.events.find(event => event.type === 'tool/call' && event.data.callId === 'canvas-1')
+      const denied = agent.session.events.find(event => event.type === 'tool/result' && event.data.message.source.callId === 'missing-title')
+      expect(source).toBeDefined(); expect(valid).toBeDefined()
+      expect((valid?.seq ?? 0) - (source?.seq ?? 0)).toBeGreaterThan(420)
+      expect(agent.session.events.filter(event => event.type === 'assistant/chunk' && event.seq > (source?.seq ?? 0)
+        && event.seq < (valid?.seq ?? 0)).length).toBeGreaterThan(420)
+      if (mode === 'stream-repair') {
+        expect(denied?.type === 'tool/result' ? artifactData(denied.data.meta) : undefined).toBe('')
+        const block = denied?.type === 'tool/result' ? denied.data.message.content[0] : undefined
+        expect(block?.type === 'tool-result' && block.isError).toBe(true)
+      }
+      expect(writeText).toContain('title')
+    }
   } finally {
     vi.restoreAllMocks()
     await ctx.fiber.dispose()

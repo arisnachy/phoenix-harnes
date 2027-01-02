@@ -3432,7 +3432,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:1849`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:1854`](../packages/core/tools/src/index.ts)
 
 <a id="phoenix-aidsh-typert-loader"></a>
 
@@ -3584,7 +3584,7 @@ export interface WebRuntimeConfig {
 }
 ```
 
-Source: [`packages/web/web/src/index.ts:66`](../packages/web/web/src/index.ts)
+Source: [`packages/web/web/src/index.ts:72`](../packages/web/web/src/index.ts)
 
 <a id="phoenix-aidsh-web-app"></a>
 

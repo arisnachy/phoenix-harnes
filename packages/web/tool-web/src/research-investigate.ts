@@ -5,6 +5,7 @@
  */
 import { createHash } from 'node:crypto'
 import { buildExpertResearchContract, type ExpertResearchContract } from './expert-research.ts'
+import { discoverTechnicalReference, publicMarkup } from './technical-reference.ts'
 import type { Context } from '@phoenix-ai/cordis'
 import { awaitSearchWork, filterSearchConstraints, originalSearchRejection,
   queryWithoutSearchOperators, searchConstraintNotice } from '@phoenix-ai/dsh-web'
@@ -53,7 +54,8 @@ type InspectedDocument = (
     readonly contentSha256: string
   }
 ) | (InvestigationDocument & {
-  readonly status: Exclude<InvestigationDocument['status'], 'read_relevant' | 'not_checked'>
+  // A fetched but unrenderable HTML document can remain not_checked (discovery only).
+  readonly status: Exclude<InvestigationDocument['status'], 'read_relevant'>
 })
 
 /** Inspectable output: links, read evidence, failures and next steps never conflated. */
@@ -158,7 +160,7 @@ function hasReadableSubject(question: string, url: string, excerpt: string): boo
  */
 async function readLead(
   ctx: Pick<Context, 'web'>, question: string,
-  source: InvestigationDocument, signal: AbortSignal,
+  source: InvestigationDocument, signal: AbortSignal, technical = false,
 ): Promise<InspectedDocument | undefined> {
   try {
     const result = await awaitSearchWork(signal, () => ctx.web.fetch({ url: source.url }, signal))
@@ -184,7 +186,19 @@ async function readLead(
       return { ...source, status: 'unavailable', httpStatus: result.statusCode, accessedAt,
         detail: 'The retrieved URL no longer meets the requested discovery constraints.' }
     }
-    const content = readableResearchExcerpt(result.body.content, result.body.kind, 48_000)
+    let body = result.body.content
+    if (technical) {
+      if (new URL(source.url).origin !== new URL(result.url).origin || result.truncated)
+        return { ...source, status: 'unavailable', httpStatus: result.statusCode, accessedAt,
+          detail: 'Technical document origin or completeness was not preserved.' }
+      if (result.body.kind === 'html') {
+        const markup = publicMarkup(body, true)
+        if (markup === undefined) return { ...source, status: 'not_checked', httpStatus: result.statusCode, accessedAt,
+          detail: 'Technical HTML remains a discovery lead: static structure or CSS visibility cannot be established without rendering.' }
+        body = /<body>([\s\S]*?)<\/body>/iu.exec(markup)?.[1] ?? ''
+      }
+    }
+    const content = readableResearchExcerpt(body, result.body.kind, 48_000)
     if (content.length < 100) {
       return { ...source, status: 'unavailable', httpStatus: result.statusCode, accessedAt,
         detail: 'Content was too short to substantiate research claims.' }
@@ -236,6 +250,11 @@ export async function investigateResearch(
   const targetIndependent = depth === 'expert' ? 4 : depth === 'deep' ? 3 : 2
   const outcomes: ResearchOutcome[] = []
   const seen = new Set<string>()
+  const discoveryOnly = new Set<string>()
+  const technicalExact = new Set<string>()
+  const technicalNotes: string[] = []
+  const technicalQueries: string[] = []
+  const technicalFailed: string[] = []
   const leads: InvestigationDocument[] = []
   const inspected = new Map<string, InspectedDocument>()
   const blockedHosts = new Set<string>()
@@ -247,7 +266,7 @@ export async function investigateResearch(
       .flatMap(doc => doc.evidenceOwner === undefined ? [] : [doc.evidenceOwner]))
     return leads.filter((lead) => {
       const host = sourceOwner(lead.url)
-      return !inspected.has(lead.url) && !blockedHosts.has(host)
+      return !discoveryOnly.has(lead.url) && !inspected.has(lead.url) && !blockedHosts.has(host)
         && (attemptsByHost.get(host) ?? 0) < 2
     }).sort((a, b) => {
       const rank = (doc: InvestigationDocument) => {
@@ -309,7 +328,23 @@ export async function investigateResearch(
       throw error
     }
     outcomes.push(outcome)
-    for (const source of outcome.sources) {
+    let technical: Awaited<ReturnType<typeof discoverTechnicalReference>>
+    if (batch === 0 && outcome.sources.length === 0 && queryPlan.domain === 'general') {
+      try { technical = await discoverTechnicalReference(ctx, input.question, budgetSignal) }
+      catch (error) {
+        signal.throwIfAborted()
+        if (isBudgetAborted()) { budgetExhausted = true; break }
+        throw error
+      }
+      if (technical !== undefined) {
+        technicalNotes.push(technical.note)
+        technicalQueries.push(...technical.queries)
+        technicalFailed.push(...technical.failedQueries)
+      }
+    }
+    const exactTechnical = technical?.leads.filter(lead => !lead.discoveryOnly).map(lead => lead.source) ?? []
+    for (const source of exactTechnical) technicalExact.add(sourceKey(source.url))
+    for (const source of [...outcome.sources, ...exactTechnical]) {
       const key = sourceKey(source.url)
       if (seen.has(key)) continue
       seen.add(key)
@@ -321,6 +356,17 @@ export async function investigateResearch(
         ...(source.publishedAt === undefined ? {} : { publishedAt: source.publishedAt }),
         relevanceScore: score.score, status: 'not_checked',
       })
+    }
+    for (const lead of technical?.leads ?? []) {
+      if (!lead.discoveryOnly) continue
+      const key = sourceKey(lead.source.url)
+      if (seen.has(key)) continue
+      seen.add(key)
+      discoveryOnly.add(key)
+      leads.push({ url: key, title: lead.source.title ?? new URL(key).hostname,
+        ...(lead.source.snippet === undefined ? {} : { snippet: lead.source.snippet }),
+        ...(lead.detail === undefined ? {} : { detail: lead.detail }),
+        relevanceScore: 0, status: 'not_checked' })
     }
     let readsThisBatch = 0
     while (readsThisBatch < readsPerBatch && inspected.size < maxToRead
@@ -338,7 +384,8 @@ export async function investigateResearch(
       // Each read settles at the budget boundary. A timed-out peer contributes
       // no evidence, but does not discard a completed read. A caller cancellation
       // still aborts the report before any results are returned.
-      const checked = await Promise.all(group.map(lead => readLead(ctx, input.question, lead, budgetSignal)))
+      const checked = await Promise.all(group.map(lead =>
+        readLead(ctx, input.question, lead, budgetSignal, technicalExact.has(sourceKey(lead.url)))))
       signal.throwIfAborted()
       budgetExhausted = isBudgetAborted()
       for (const doc of checked) {
@@ -365,9 +412,10 @@ export async function investigateResearch(
   const readRelevantCount = [...inspected.values()].filter(doc => doc.status === 'read_relevant').length
   const independentEvidence = independent()
   const challengesCount = [...inspected.values()].filter(doc => doc.status === 'challenge').length
-  const failedQueries = outcomes.flatMap(outcome => outcome.failedQueries)
+  const failedQueries = [...outcomes.flatMap(outcome => outcome.failedQueries), ...technicalFailed]
   const constraintNotice = searchConstraintNotice(input.question)
   const limitations = [
+    ...technicalNotes,
     ...(constraintNotice !== undefined ? [constraintNotice] : []),
     ...(budgetExhausted ? ['Se alcanzó el presupuesto de tiempo; se conservó la evidencia parcial en vez de inventar resultados.'] : []),
     ...(readRelevantCount === 0 ? ['No se recuperó texto primario pertinente; la búsqueda no demuestra los hechos investigados.'] : []),
@@ -395,7 +443,7 @@ export async function investigateResearch(
   return {
     kind: 'research_investigation', question: initial.question, domain: initial.domain, depth,
     searchedAt: new Date().toISOString(), batchesSearched: outcomes.length,
-    queries: outcomes.flatMap(outcome => outcome.queries), failedQueries,
+    queries: [...outcomes.flatMap(outcome => outcome.queries), ...technicalQueries], failedQueries,
     offTopicDropped: outcomes.reduce((sum, outcome) => sum + outcome.offTopicDropped, 0),
     sources, readRelevantCount, independentReadCount: independentEvidence.count,
     duplicateContentCount: independentEvidence.duplicates, budgetExhausted, challengesCount,

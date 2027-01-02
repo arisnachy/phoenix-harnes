@@ -72,6 +72,27 @@ interface WebSearchSource {
 }
 ```
 
+## Structured manufacturer metadata
+
+The optional manufacturer lookup is a bounded capability of the configured search provider, not a general network or model tool. A unique public organization and website claim is a discovery candidate only. Technical evidence still requires governed source retrieval and exact relevance/visibility checks; ambiguity, cancellation, provider restrictions, or unsupported capability do not establish an official source.
+
+```ts type-equiv
+/** Bounded structured manufacturer lookup, not a general API request. */
+interface ManufacturerLookupRequest {
+  readonly manufacturer: string
+  readonly collectionBudgetMs: number
+}
+```
+
+```ts type-equiv
+/** Mutable public entity metadata only; not evidence of publisher identity. */
+interface ManufacturerLookupResult {
+  readonly entityId: string
+  readonly website: string
+  readonly source: string
+}
+```
+
 ## Fetch request and result
 
 ```ts type-equiv
@@ -198,6 +219,13 @@ async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearch
  * @returns the retrieval outcome; non-2xx responses resolve descriptively.
  */
 async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult>
+
+/** Resolve the first explicitly configured search provider supporting this structured capability.
+ * @param request - Bounded manufacturer query and collection deadline budget.
+ * @param signal - Optional cancellation signal.
+ * @returns Candidate manufacturer metadata, or undefined when unavailable.
+ */
+async lookupManufacturer(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupResult | undefined>
 ```
 
 Source: [`packages/web/web/src/index.ts`](../../packages/web/web/src/index.ts)

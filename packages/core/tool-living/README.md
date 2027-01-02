@@ -77,3 +77,11 @@ Schemas remain cache-stable while visibility and definitions are unchanged. Per-
 ## Known Limitations and Deferred Work
 
 - The generated connector kit is intentionally transport-light and owner-local. Public browser bundles must not contain the bearer token; browser-facing products should keep the Phoenix connector in a server-side process/sidecar or use another secure provider implementation.
+
+### Contextual proprioception on demand
+
+Source selection exposes relevant tools without executing them. It grants no permissions and does not force inventory collection on greetings. Details execute only when a user requests Host hardware in the active root agent; they inherit every environment-inspection restriction and do not expand companion or autonomous-initiative authority. For physical Host compatibility, `system_hardware_inspect` obtains the OEM manufacturer/model, board, BIOS, DIMMs, types, raw reported Speed (without inferring units or interpretation), ConfiguredClockSpeed in MHz as documented by CIM, and reported slots using bounded Windows CIM. Observations identify scope, source, time, expiration (30 s), authority and incomplete/unknown status. Module totals, installed capacity, occupied and free slots are asserted only when the system memory array is unambiguous and complete modules have positive capacity and unique locators. OEM limits and channels are not invented; SMBIOS MaxCapacityEx is firmware evidence only ([Win32_PhysicalMemoryArray](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-physicalmemoryarray)). Confirming compatibility also requires the OEM specification and part data. Serial numbers, credentials and computer names are not queried.
+
+The same selection reuses `phoenix_reality_now` for explicit city/source requests, distinguishes physical Host from remote client, and preserves permissions and expiration without adding another geolocation mechanism. Networks and devices remain under the existing granular authorization tool. The observation architecture is extensible and does not presume permanent inventory of the home, city or world.
+
+Lightweight test: `node --experimental-strip-types --test packages/core/tools/tests/environment-awareness.test.ts`.

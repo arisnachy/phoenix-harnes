@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { buildDedicatedBrowserArgs, chooseTab, loadTabSnapshot, normalizeBrowserKey, youtubeSearchUrl } from '../src/server.ts'
+import { buildDedicatedBrowserArgs, chooseActionTab, chooseTab, loadTabSnapshot, resolveTabSelection, normalizeBrowserKey, youtubeSearchUrl } from '../src/server.ts'
 import { fullSiteForEmbeddedPage } from '../src/site-shell.ts'
 
 describe('Chrome/Edge MCP connector entry', () => {
@@ -62,6 +62,40 @@ describe('Chrome/Edge MCP connector entry', () => {
     expect(() => chooseTab([first], 'missing')).toThrow('No existe la pestaña missing')
   })
 
+  it('requires an exact mutation tab and never substitutes a stale or ambiguous preference', () => {
+    const first = { id: 'first', title: 'First', url: 'https://example.test' }
+    const second = { id: 'second', title: 'Second', url: 'https://other.test' }
+    expect(chooseActionTab([first], undefined, undefined)).toBe(first)
+    expect(chooseActionTab([first, second], undefined, 'second')).toBe(second)
+    expect(chooseActionTab([first, second], 'first', 'stale')).toBe(first)
+    expect(() => chooseActionTab([first], undefined, 'closed')).toThrow('ACTION_TAB_STALE_OR_AMBIGUOUS')
+    expect(() => chooseActionTab([first], 'closed', 'first')).toThrow('ACTION_TAB_STALE_OR_AMBIGUOUS')
+    expect(() => chooseActionTab([first, second])).toThrow('ACTION_TAB_REQUIRED')
+    expect(() => chooseActionTab([])).toThrow('ACTION_TAB_REQUIRED')
+    expect(() => chooseActionTab([first, first], 'first')).toThrow('ACTION_TAB_STALE_OR_AMBIGUOUS')
+    // Legacy read/navigation choice remains unchanged.
+    expect(chooseTab([first, second], undefined, 'closed')).toBe(first)
+  })
+  it('does not turn an implicit read fallback into a new action target', () => {
+    const first = { id: 'first', title: 'First', url: 'https://example.test' }
+    const second = { id: 'second', title: 'Second', url: 'https://other.test' }
+    let preferred: string | undefined = first.id
+    const read = resolveTabSelection([second], undefined, preferred, 'read')
+    expect(read).toEqual({ tab: { ...second, actionTargetSelection: 'explicit_required' }, remember: false })
+    if (read.remember) preferred = read.tab.id
+    expect(preferred).toBe(first.id)
+    expect(() => resolveTabSelection([second], undefined, preferred, 'action')).toThrow('ACTION_TAB_STALE_OR_AMBIGUOUS')
+    const explicit = resolveTabSelection([second], second.id, preferred, 'read')
+    expect(explicit).toEqual({ tab: second, remember: true })
+    if (explicit.remember) preferred = explicit.tab.id
+    expect(resolveTabSelection([second], undefined, preferred, 'action')).toEqual({ tab: second, remember: true })
+    expect(resolveTabSelection([first, second])).toEqual({
+      tab: { ...first, actionTargetSelection: 'explicit_required' }, remember: false,
+    })
+    expect(resolveTabSelection([first])).toEqual({ tab: first, remember: true })
+    expect(resolveTabSelection([first, first], first.id).remember).toBe(false)
+    expect(resolveTabSelection([second], undefined, first.id, 'navigation')).toEqual({ tab: second, remember: true })
+  })
   it('resolves the endpoint once when loading a tab snapshot', async () => {
     const tab = { id: 'selected', title: 'Selected', url: 'https://example.com',
       webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/selected', type: 'page' }

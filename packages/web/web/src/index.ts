@@ -9,6 +9,8 @@
 import { Context, Service } from '@phoenix-ai/cordis'
 import z from '@phoenix-ai/schemastery'
 import type {
+  ManufacturerLookupRequest,
+  ManufacturerLookupResult,
   WebFetchProvider,
   WebFetchRequest,
   WebFetchResult,
@@ -29,10 +31,14 @@ export { awaitSearchWork, constrainSearchResult, definitionSearchCode, definitio
   searchConstraintNotice, searchConstraintsUnconfirmed,
   searchQueryVariants, selectSearchLeads, technicalReferenceIntent } from './search-quality.ts'
 
+export { candidateUrl, organizationId, websiteClaim } from './manufacturer.ts'
+
 export {
   WebError,
 } from './types.ts'
 export type {
+  ManufacturerLookupRequest,
+  ManufacturerLookupResult,
   WebFetchBody,
   WebFetchProvider,
   WebFetchRequest,
@@ -250,6 +256,19 @@ export class WebRuntime extends Service {
       ...this.fetchProviderId !== undefined ? { configuredId: this.fetchProviderId } : {},
     })
     return provider.fetch(request, signal)
+  }
+
+  /** Resolve the first explicitly configured search provider supporting this structured capability.
+   * @param request - Bounded manufacturer query and collection deadline budget.
+   * @param signal - Optional cancellation signal.
+   * @returns Candidate manufacturer metadata, or undefined when unavailable.
+   */
+  async lookupManufacturer(request: ManufacturerLookupRequest, signal?: AbortSignal): Promise<ManufacturerLookupResult | undefined> {
+    signal?.throwIfAborted()
+    const providers = resolveSearchProviders(this.searchProviders, this.searchProviderId, this.searchFallbackProviderIds)
+    const provider = providers.find(item => item.lookupManufacturer !== undefined)
+    if (provider?.lookupManufacturer === undefined) return undefined
+    return provider.lookupManufacturer(request, signal)
   }
 }
 
