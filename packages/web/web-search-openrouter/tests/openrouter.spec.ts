@@ -189,7 +189,10 @@ describe('OpenRouter plugin lifecycle', () => {
     const fiber = ctx.plugin(openRouterPlugin, fixtureOptions)
     await fiber.await()
     try {
-      await expect(ctx.web.search({ query: 'fixture query' })).resolves.toEqual({ sources: [], truncated: false })
+      await expect(ctx.web.search({ query: 'fixture query' })).resolves.toEqual({
+      content: 'No results found.\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.',
+      sources: [], truncated: false,
+    })
       expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
         'https://search.fixture.test/v1/chat/completions', expect.objectContaining({ redirect: 'error' }),
       )

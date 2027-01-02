@@ -124,7 +124,7 @@ describe('free search markup resilience', () => {
 
 describe('keyless search lifecycle and request boundaries', () => {
   it('registers only the configured engine and unregisters it on disposal', async () => {
-    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(duckHtml))
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(duckHtml.replace('B title', 'Fixture query')))
     vi.stubGlobal('fetch', fetchMock)
     const ctx = new Context()
     await ctx.plugin(WebRuntime, { searchProvider: FREE_SEARCH_PROVIDER_ID })
@@ -460,4 +460,43 @@ it('filters wrong host, spoofed host, suffix and hyphen-Roman sibling before ret
   expect(result.sources.map(source => source.url)).toEqual(['https://docs.vendor.example/orion-ii.PDF'])
   expect(result.content).toContain('actual MIME is unverified')
   expect(fetcher).toHaveBeenCalledOnce()
+})
+
+describe('topical discovery', () => {
+  it('drops irrelevant multiword results even when there is no other provider', async () => {
+    const provider = new FreeSearchProvider({ engines: ['bing'], fetcher: async () => new Response(bingHtml) })
+    expect((await provider.search({ query: 'World Series 2025 winner' })).sources).toEqual([])
+  })
+
+  it('prefers the requested year and language and skips sign-in destinations', async () => {
+    const fetcher = vi.fn(async (url: string) => url.includes('wikipedia.org') ? Response.json({ query: { search: [
+      { title: '2005 World Series' }, { title: '2025 World Series' },
+    ] } }) : new Response(bingHtml.replace('/a', '/oauth/authorize').replace('A title', 'World Series 2025')))
+    const provider = new FreeSearchProvider({ engines: ['bing', 'wikipedia'], fetcher })
+    const result = await provider.search({ query: 'World Series 2025 winner' })
+    expect(result.sources.map(s => s.url)).toEqual(['https://en.wikipedia.org/wiki/2025_World_Series'])
+    expect(fetcher.mock.calls[1]?.[0]).toContain('srsearch=World%20Series%202025')
+  })
+
+  it('requires the place in a capital query', async () => {
+    const provider = new FreeSearchProvider({ engines: ['wikipedia'], fetcher: async () => Response.json({ query: { search: [
+      { title: 'Capital Verde', snippet: 'Población oficial' }, { title: 'Islandia', snippet: 'Capital y población' },
+    ] } }) })
+    const result = await provider.search({ query: 'capital de Islandia y población oficial' })
+    expect(result.sources.map(s => s.title)).toEqual(['Islandia'])
+    const compound = new FreeSearchProvider({ engines: ['wikipedia'], fetcher: async () => Response.json({ query: { search: [
+      { title: 'Costa Rica', snippet: 'Capital y población' },
+    ] } }) })
+    expect((await compound.search({ query: 'capital de Costa Rica' })).sources[0]?.title).toBe('Costa Rica')
+  })
+
+  it('checks news topic, source and publication month independently', async () => {
+    const item = (month: string, title: string) => '<item><title>' + title + '</title><link>https://news.google.com/rss/articles/'
+      + month + title.length + '</link><pubDate>10 ' + month + ' 2026 12:00:00 GMT</pubDate></item>'
+    const provider = new FreeSearchProvider({ engines: ['news'], fetcher: async () => new Response(
+      item('Feb', 'Tecnología nueva') + item('Jan', 'Outlook') + item('Jan', 'Tecnología local'),
+    ) })
+    const result = await provider.search({ query: 'últimas noticias de tecnología enero 2026' })
+    expect(result.sources.map(s => s.title)).toEqual(['Tecnología local'])
+  })
 })

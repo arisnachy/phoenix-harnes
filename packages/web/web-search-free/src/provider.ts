@@ -8,7 +8,7 @@ import { WebError, awaitSearchWork, constrainSearchResult, definitionSearchCode,
   type WebSearchResult, type WebSearchSource } from '@phoenix-ai/dsh-web'
 
 /** Public HTML or official JSON discovery engine supported by the keyless provider. */
-export type FreeSearchEngine = 'bing' | 'duckduckgo' | 'wikipedia' | 'wikidata'
+export type FreeSearchEngine = 'bing' | 'duckduckgo' | 'wikipedia' | 'wikidata' | 'news'
 /** Injectable fetch boundary used by tests and host integrations. */
 export type FreeSearchFetcher = (input: string, init?: RequestInit) => Promise<Response>
 
@@ -21,7 +21,7 @@ export interface FreeSearchProviderOptions {
 
 type SearchHit = WebSearchSource & { readonly title: string }
 
-const DEFAULT_ENGINES: readonly FreeSearchEngine[] = ['bing', 'duckduckgo', 'wikipedia', 'wikidata']
+const DEFAULT_ENGINES: readonly FreeSearchEngine[] = ['bing', 'duckduckgo', 'wikipedia', 'wikidata', 'news']
 const PHOENIX_USER_AGENT = 'PHOENIX-ResearchBot/1.0 (+https://github.com/arisnachy/phoenix-harnes)'
 const DEFAULT_TIMEOUT_MS = 8_000
 const MAX_ENGINE_BYTES = 2 * 1024 * 1024
@@ -65,7 +65,10 @@ export class FreeSearchProvider implements WebSearchProvider {
     let anchoredTruncated = false
     let sawParsedLeads = false
     const exact = preciseSearchAnchors(request.query).length > 0
-    const genericEngines = this.engines.filter(engine => engine !== 'wikidata')
+    const expand = !exact && request.allowQueryExpansion !== false && !/[:"]|(?:^|\s)-\S/u.test(request.query)
+    const plan = discoveryPlan(request.query, expand)
+    const genericEngines = this.engines.filter(engine => engine !== 'wikidata' && (engine !== 'news' || plan.news))
+    if (plan.news) genericEngines.sort((a, b) => Number(b === 'news') - Number(a === 'news'))
     const contextCode = this.engines.includes('wikidata') && definitionSearchContext(request.query).length > 0
       ? definitionSearchCode(request.query) : undefined
     const defaultBudget = genericEngines.length * this.timeoutMs
@@ -109,7 +112,11 @@ export class FreeSearchProvider implements WebSearchProvider {
       if ((this.engineCooldown.get(engine) ?? 0) > Date.now()) continue
       const remaining = Math.floor(end - performance.now())
       if (remaining <= 0) break
-      const response = await this.fetchEngine(engine, query, Math.min(this.timeoutMs, remaining), signal)
+      const lookup = engine === 'wikipedia' && query === request.query ? plan.topic : query
+      const budget = Math.min(this.timeoutMs, remaining)
+      const response = engine === 'news'
+        ? await this.fetchEndpoint(engine, plan.feed, budget, signal)
+        : await this.fetchEngine(engine, lookup, budget, signal, plan.language)
       if ([202, 403, 429, 503].includes(response.status)) {
         this.engineCooldown.set(engine, Date.now() + 120_000)
         continue
@@ -119,7 +126,8 @@ export class FreeSearchProvider implements WebSearchProvider {
       }
       let sources: SearchHit[]
       try {
-        if (engine === 'wikipedia') sources = parseWikipedia(JSON.parse(response.text))
+        if (engine === 'wikipedia') sources = parseWikipedia(JSON.parse(response.text), plan.language)
+        else if (engine === 'news') sources = parseFeed(response.text, plan)
         else {
           const html = response.text
           // Many challenges return HTTP 200 with a CAPTCHA page. Never treat
@@ -137,8 +145,14 @@ export class FreeSearchProvider implements WebSearchProvider {
       signal?.throwIfAborted()
       sawParsedLeads ||= sources.length > 0
       sources = filterSearchConstraints(request.query, sources)
+      if (!exact) sources = rankDiscovery(sources, plan)
+      if (engine === 'news') sources = sources.slice(0, 10)
+      if (engine === 'wikipedia' && expand && plan.year) {
+        const canonical = sources.filter(source => titleKey(source.title) === titleKey(lookup))
+        if (canonical.length) sources = canonical
+      }
       const matched = selectSearchLeads(request.query, sources)
-      if (!exact && weakSources.length === 0 && sources.length > 0) weakSources = sources
+      if (!exact && plan.single && weakSources.length === 0 && sources.length > 0) weakSources = sources
       sources = matched
       if (exact) {
         const combined = [...anchored, ...prioritizeSearchLeads(request.query, matched, 64)]
@@ -172,7 +186,7 @@ export class FreeSearchProvider implements WebSearchProvider {
       content: 'No matching exact entity was found. Missing exact metadata for: '
         + preciseSearchAnchors(request.query).join(', ') + '. No evidence was established.',
     })
-    if (!exact && weakSources.length > 0) {
+    if (!exact && plan.single && weakSources.length > 0) {
       return constrainSearchResult(request.query, { sources: capSources(weakSources, request.maxResults),
         content: 'Discovery metadata is unconfirmed; inspect relevant original documents.',
         truncated: request.maxResults !== undefined && weakSources.length > request.maxResults })
@@ -259,7 +273,7 @@ export class FreeSearchProvider implements WebSearchProvider {
       ? 'https://www.bing.com/search'
       : engine === 'duckduckgo'
         ? 'https://html.duckduckgo.com/html/'
-        : engine === 'wikidata' ? 'https://www.wikidata.org/w/api.php' : 'https://es.wikipedia.org/w/api.php'
+        : engine === 'wikidata' ? 'https://www.wikidata.org/w/api.php' : 'https://' + language + '.wikipedia.org/w/api.php'
     const url = engine === 'wikidata'
       ? `${endpoint}?action=wbsearchentities&search=${encodeURIComponent(query)}`
         + `&language=${language}&uselang=${language}&format=json&limit=8&maxlag=5`
@@ -281,9 +295,9 @@ export class FreeSearchProvider implements WebSearchProvider {
     try {
       const response = await awaitSearchWork(combined, async () => {
         const result = await this.fetcher(url, { signal: combined,
-          headers: { accept: engine === 'wikipedia' || engine === 'wikidata' ? 'application/json' : 'text/html',
+          headers: { accept: engine === 'news' ? 'application/rss+xml' : engine === 'wikipedia' || engine === 'wikidata' ? 'application/json' : 'text/html',
             'user-agent': PHOENIX_USER_AGENT },
-          ...(engine === 'wikidata' ? { credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' } : {}) })
+          ...(engine === 'wikidata' || engine === 'news' ? { credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' } : {}) })
         if (combined.aborted) {
           void result.body?.cancel().catch(() => {})
           combined.throwIfAborted()
@@ -409,7 +423,7 @@ function parseWikidata(raw: unknown, code: string, query: string, language: stri
     ? ' [Ambiguous context-matched alias; other candidate(s) exist.]' : ' [Context-matched discovery lead; unverified.]') }))
 }
 
-function parseWikipedia(raw: unknown): SearchHit[] {
+function parseWikipedia(raw: unknown, language: string): SearchHit[] {
   if (typeof raw !== 'object' || raw === null || !('query' in raw)) return []
   const query = (raw as { query?: { search?: unknown } }).query
   if (!Array.isArray(query?.search)) return []
@@ -417,7 +431,7 @@ function parseWikipedia(raw: unknown): SearchHit[] {
     if (typeof item !== 'object' || item === null || !('title' in item) || typeof item.title !== 'string') return []
     const entry = item as { title: string; snippet?: string }
     return [{
-      url: `https://es.wikipedia.org/wiki/${encodeURIComponent(entry.title.replace(/ /gu, '_'))}`,
+      url: `https://${language}.wikipedia.org/wiki/${encodeURIComponent(entry.title.replace(/ /gu, '_'))}`,
       title: entry.title,
       ...(entry.snippet === undefined ? {} : { snippet: stripHtml(entry.snippet) }),
     }]
@@ -515,4 +529,75 @@ function decodeHtml(value: string): string {
     const number = digits.toLowerCase().startsWith('x') ? Number.parseInt(digits.slice(1), 16) : Number.parseInt(digits, 10)
     return number > 0 && number <= 0x10ffff ? String.fromCodePoint(number) : match
   }).replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+}
+
+function tokens(text: string): string[] {
+  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+}
+
+function titleKey(title: string): string {
+  return tokens(title).filter(word => word !== 'de' && word !== 'of').sort().join(' ')
+}
+
+function discoveryPlan(query: string, expand: boolean) {
+  const words = tokens(query)
+  const language = /\b(?:who|what|when|which|winner|news|population|world|the|of)\b/iu.test(query) ? 'en' : 'es'
+  const calendar = (language === 'en' ? 'january february march april may june july august september october november december'
+    : 'enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre').split(' ')
+  const news = expand && words.some(w => ['noticias', 'noticia', 'news', 'headlines'].includes(w))
+  const year = expand ? words.find(w => /^(?:19|20)\d{2}$/u.test(w)) : undefined
+  const month = calendar.findIndex(m => words.includes(m))
+  const simplify = expand && /^(?:¿?qui[eé]n(?:es)? |who )| (?:winner|winners)$/iu.test(query)
+  const topic = simplify ? query.replace(/\b(?:quienes|quiénes|quién|quien|ganaron|winner|winners|won|who|what|the|la|el|los|las)\b/giu, ' ')
+    .replace(/[¿?]/gu, '').replace(/\s+/gu, ' ').trim() || query : query
+  const terms = tokens(topic).filter(w => w.length > 2 && !['ultimas', 'latest', 'noticias', 'noticia', 'news', 'headlines',
+    'oficial', 'official', 'del', 'sobre', 'para', 'con', 'and', 'from', 'for', year, calendar[month]].includes(w))
+  const start = news && year ? Date.UTC(Number(year), Math.max(0, month), 1) : undefined
+  const end = start === undefined ? undefined : Date.UTC(Number(year), month < 0 ? 12 : month + 1, 1)
+  const iso = (time: number) => new Date(time).toISOString().slice(0, 10)
+  const range = start !== undefined && end !== undefined ? ' after:' + iso(start - 86400000) + ' before:' + iso(end) : ''
+  const locale = language === 'en' ? 'hl=en&gl=US&ceid=US:en' : 'hl=es-419&gl=MX&ceid=MX:es-419'
+  const feed = news ? 'https://news.google.com/rss/search?q=' + encodeURIComponent((terms.join(' ') || query) + range)
+    + '&' + locale : ''
+  const location = expand ? /\b(?:capital|población|population) (?:de|of) ([\p{L}]+)(?=\s+(?:y|and)\b|[?.!,]?$)/iu.exec(query)?.[1] : undefined
+  const place = location && !/^(?:la|los|las|el|the|un|una)$/iu.test(location) ? tokens(location)[0] : undefined
+  return { feed, terms, place, year, start, end, calendar, language, topic, news, single: words.length === 1 }
+}
+
+function parseFeed(xml: string, plan: ReturnType<typeof discoveryPlan>): SearchHit[] {
+  const items: SearchHit[] = []
+  for (const entry of xml.split('<item>').slice(1, 101)) {
+    const url = decodeHtml(/<link>([^<]+)<\/link>/u.exec(entry)?.[1] ?? '')
+    const title = stripHtml(/<title>([^<]+)<\/title>/u.exec(entry)?.[1] ?? '')
+    const date = new Date(/<pubDate>([^<]+)<\/pubDate>/u.exec(entry)?.[1] ?? '')
+    if (!title || !/^https:\/\/news\.google\.com\/rss\/articles\//u.test(url) || !Number.isFinite(date.getTime())) continue
+    if (plan.start !== undefined && plan.end !== undefined && (date.getTime() < plan.start || date.getTime() >= plan.end)) continue
+    items.push({ title, url, snippet: date.toISOString().slice(0, 10) + ' · ' + plan.calendar[date.getUTCMonth()] })
+  }
+  return items
+}
+
+function rankDiscovery(hits: SearchHit[], plan: ReturnType<typeof discoveryPlan>): SearchHit[] {
+  const seen = new Set<string>()
+  return hits.flatMap(hit => {
+    if (!URL.canParse(hit.url)) return []
+    const url = new URL(hit.url)
+    if (url.username || url.password || /\/(?:oauth2?|signin|login)(?:\/|$)/iu.test(url.pathname)) return []
+    url.hash = ''
+    if (seen.has(url.href)) return []
+    seen.add(url.href)
+    const heading = new Set(tokens(hit.title ?? ''))
+    const text = new Set([...heading, ...tokens(hit.snippet ?? '')])
+    const matched = plan.terms.filter(term => text.has(term))
+    if (plan.place && url.hostname.endsWith('.wikipedia.org') && heading.has(plan.place) && heading.size > 1
+      && !matched.some(term => term !== plan.place && heading.has(term)) && !heading.has('demografia')) return []
+    if (plan.place && !text.has(plan.place)) return []
+    if (plan.year && !heading.has(plan.year) && [...heading].some(w => /^(?:19|20)\d{2}$/u.test(w))) return []
+    if (plan.year && !text.has(plan.year) && plan.news) return []
+    if (plan.news && plan.terms.length && !matched.length) return []
+    if (!url.pathname.slice(1) && !url.search && plan.terms.length > 1 && matched.length < 2) return []
+    const score = (plan.place && heading.has(plan.place) ? heading.size === 1 ? 12 : 6 : 0) + matched.length + matched.filter(term => heading.has(term)).length * 2
+      + (plan.year && heading.has(plan.year) ? 6 : plan.year && text.has(plan.year) ? 2 : 0)
+    return [{ hit, score }]
+  }).sort((a, b) => b.score - a.score).map(item => item.hit)
 }
