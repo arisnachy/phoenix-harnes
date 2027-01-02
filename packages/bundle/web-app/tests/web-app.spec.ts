@@ -171,7 +171,10 @@ describe('web-app runtime glue', () => {
     const ctx = new Context()
     const { server, routes } = fakeHttpServer()
     ctx.provide('webServer', server)
+    ctx.provide('learningMemory', {} as Context['learningMemory'])
     apply(ctx, new Config({ openBrowser: false, printUrl: false, surfaceContext: false, trustedHosts: [] }))
+    // Let Cordis settle the injected owner route before disposing the test Host.
+    await vi.waitFor(() => expect(routes.has('prefix:/phoenix-owner-memory')).toBe(true))
     expect([...routes.keys()]).toEqual(expect.arrayContaining([
       'prefix:/health', 'prefix:/local-images', 'prefix:/space-api',
     ]))

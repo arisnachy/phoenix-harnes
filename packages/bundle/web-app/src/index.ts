@@ -23,6 +23,7 @@ import { launchEnvironmentOf } from '@phoenix-ai/dsh-launch-environment'
 import { registerMiniBrowserRoutes } from './mini-browser.ts'
 import { registerDesktopLiveRoutes } from './desktop-live.ts'
 import { registerDesktopWindowLease } from './desktop-window-lease.ts'
+import { registerMemoryRoutes } from './memory-routes.ts'
 import { registerMobileRoutes } from './mobile-routes.ts'
 import { registerHealthRoutes } from './health-routes.ts'
 import { registerLocalImageRoutes } from './local-image-routes.ts'
@@ -274,6 +275,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.inject(['webServer', 'agents', 'attachments'], (mobileCtx) => {
     registerMobileRoutes(mobileCtx)
   })
+  ctx.inject(['webServer', 'learningMemory'], registerMemoryRoutes)
   registerHealthRoutes(ctx)
   registerLocalImageRoutes(ctx)
   registerSpaceRoutes(ctx)

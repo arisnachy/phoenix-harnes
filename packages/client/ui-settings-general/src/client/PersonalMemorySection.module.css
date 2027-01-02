@@ -1,0 +1,15 @@
+.root { max-width: 760px; display: grid; gap: 14px; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 1.5; }
+.root h2 { margin: 0; font-size: 25px; font-weight: 600; letter-spacing: -.025em; }
+.root p { margin: 0; color: var(--dsw-alias-label-secondary); }
+.root form, .root header, .root footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.root article { display: grid; gap: 12px; overflow-wrap: anywhere; padding: 18px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 16px; background: var(--dsw-alias-bg-layer-2); }
+.root header { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.root strong { color: var(--dsw-alias-brand-primary); margin-right: auto; }
+.root input { flex: 1 1 180px; }
+.root button, .root select, .root textarea, .root input { min-width: 0; max-width: 100%; font: inherit; font-size: 13px; color: inherit; background: var(--dsw-alias-bg-module-platform); border: 1px solid var(--dsw-alias-border-l2); padding: 8px 12px; border-radius: 10px; }
+.root button { cursor: pointer; }
+.root button:hover { border-color: var(--dsw-alias-brand-primary); }
+.root button:disabled { opacity: .55; cursor: default; }
+.root fieldset, .root label { display: grid; gap: 10px; border: 0; min-width: 0; margin: 0; padding: 0; }
+.root textarea { resize: vertical; min-height: 76px; }
+.root .save { color: white; background: var(--dsw-alias-brand-primary); }

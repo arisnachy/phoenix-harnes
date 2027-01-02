@@ -46,6 +46,8 @@ export class ResidentConsolidation {
   private readonly scopes = new Map<string, { owner: string; projectId: string | undefined }>()
   private readonly snapshots = new Map<string, ReturnType<typeof consolidateScope>>()
   private completedCycles = 0
+  private readonly dirty = new Set<string>()
+  private lastNight?: number
 
   constructor(private readonly read: () => readonly CognitiveMemoryRecord[]) {}
 
@@ -56,11 +58,12 @@ export class ResidentConsolidation {
    */
   observe(owner: string, projectId: string | undefined): void {
     const key = JSON.stringify([owner, projectId ?? null])
+    this.dirty.add(key)
     this.scopes.delete(key)
     this.scopes.set(key, { owner, projectId })
     if (this.scopes.size > 32) {
       const oldest = this.scopes.keys().next().value
-      if (oldest !== undefined) { this.scopes.delete(oldest); this.snapshots.delete(oldest) }
+      if (oldest !== undefined) { this.dirty.delete(oldest); this.scopes.delete(oldest); this.snapshots.delete(oldest) }
     }
   }
 
@@ -70,10 +73,25 @@ export class ResidentConsolidation {
    */
   cycle(now = Date.now()): void {
     if (this.scopes.size === 0) return
-    const records = this.read()
-    for (const [key, scope] of this.scopes) {
-      this.snapshots.set(key, consolidateScope(records, scope.owner, scope.projectId, now))
+    const local = new Date(now)
+    const day = new Date(local.getFullYear(), local.getMonth(), local.getDate()).getTime()
+    const nightly = local.getHours() < 6 && this.lastNight !== day
+    if (!nightly && !this.dirty.size) return
+    // Partition once instead of scanning the entire archive for every conversation.
+    const buckets = new Map<string, CognitiveMemoryRecord[]>()
+    for (const key of this.scopes.keys()) {
+      if (nightly || this.dirty.has(key)) buckets.set(key, [])
     }
+    for (const record of this.read()) {
+      const key = JSON.stringify([record.sessionId, record.projectId ?? null])
+      buckets.get(key)?.push(record)
+    }
+    for (const [key, records] of buckets) {
+      const scope = this.scopes.get(key)
+      if (scope) this.snapshots.set(key, consolidateScope(records, scope.owner, scope.projectId, now))
+      this.dirty.delete(key)
+    }
+    if (nightly) this.lastNight = day
     this.completedCycles += 1
   }
 
@@ -93,7 +111,13 @@ export class ResidentConsolidation {
   /**
    * Forget observed scopes and cached snapshots, and reset the cycle counter.
    */
-  clear(): void { this.scopes.clear(); this.snapshots.clear(); this.completedCycles = 0 }
+  clear(): void {
+    this.scopes.clear()
+    this.snapshots.clear()
+    this.dirty.clear()
+    delete this.lastNight
+    this.completedCycles = 0
+  }
 }
 
 /**

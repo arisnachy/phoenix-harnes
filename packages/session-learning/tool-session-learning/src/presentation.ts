@@ -145,6 +145,12 @@ export function isRelevantUserGuidance(
   query: string, sessionId: string, projectId?: string,
 ): boolean {
   if (record.status !== 'active' || record.confidence < 0.9) return false
+  if (record.projectId === projectId && record.kind === 'decision'
+    && ['user/message', 'owner/revision', 'owner/copy'].includes(record.provenance.sourceEventType)) {
+    const tokens = fingerprintTask(query).tokens.filter(token => token.length > 3)
+    const choice = fingerprintTask(record.summary).tokens
+    return tokens.length > 1 && tokens.filter(token => choice.includes(token)).length >= Math.max(2, tokens.length * 0.5)
+  }
   if (record.kind !== 'preference' && record.kind !== 'lesson') return false
   if (!['autonomous/user-preference', 'autonomous/user-correction'].includes(record.provenance.sourceEventType)) return false
   if (record.projectId !== projectId || projectId === undefined && record.sessionId !== sessionId) return false

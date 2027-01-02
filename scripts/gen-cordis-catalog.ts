@@ -650,6 +650,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   MemoryRecordInput: 'learning input is owned by packages/session/session-learning/README.md',
   CognitiveMemoryHit: 'cognitive memory search result is owned by packages/session/session-learning/README.md',
   CognitiveMemoryInput: 'cognitive memory input is owned by packages/session/session-learning/README.md',
+  OwnerMemoryRequest: 'local memory settings action is owned by packages/session/session-learning/README.md',
+  OwnerMemoryPage: 'local memory settings page is owned by packages/session/session-learning/README.md',
   CognitiveMemoryQuery: 'cognitive memory query is owned by packages/session/session-learning/README.md',
   CognitiveMemoryRecord: 'cognitive memory record is owned by packages/session/session-learning/README.md',
   CognitiveRuntimeConfig: 'cognitive runtime configuration is owned by packages/session/cognitive-runtime/README.md',

@@ -8,6 +8,7 @@
  */
 
 import { Context, Service } from '@phoenix-ai/cordis'
+import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
 import z from '@phoenix-ai/schemastery'
 import type {} from '@phoenix-ai/dsh-agent'
@@ -57,6 +58,19 @@ export const Config: z<Config> = z.object({
 const DEFAULT_MAX_RECORDS = 10_000
 const MAX_SESSION_COGNITIVE_RECORDS = 128
 const MAX_SUMMARY_CHARS = 4_096
+
+export type OwnerMemoryRequest = {
+  project: string | null
+  offset?: number
+  search?: string
+} & ({ action: 'list' } | { action: 'forget'; id: string }
+  | { action: 'edit'; id: string; text: string } | { action: 'copy'; id: string; target: string | null })
+
+export interface OwnerMemoryPage {
+  projects: (string | null)[]
+  total: number
+  items: { id: string; text: string; kind: string; at: number; source: string; editable: boolean }[]
+}
 
 /**
  * Event-backed memory service. Every source event is deduplicated by the
@@ -154,7 +168,7 @@ export class LearningMemoryService extends Service {
    * @returns Ranked cognitive memory hits with explainable reasons.
    */
   searchCognitive(query: string = '', limit: number = 50, filters: Omit<CognitiveMemoryQuery, 'query' | 'limit'> = {}): CognitiveMemoryHit[] {
-    const project = filters.projectId ?? this.currentProject
+    const project = filters.projectId ?? (filters.strictProject ? undefined : this.currentProject)
     return this.cognitive.search({
       ...filters,
       ...project === undefined ? {} : { projectId: project },
@@ -180,7 +194,7 @@ export class LearningMemoryService extends Service {
    * @returns Ranked active cognitive memory hits.
    */
   recallCognitive(query: Omit<CognitiveMemoryQuery, 'limit'> & { limit?: number } = {}): CognitiveMemoryHit[] {
-    const project = query.projectId ?? (query.promptOnly ? undefined : this.currentProject)
+    const project = query.projectId ?? (query.promptOnly || query.strictProject ? undefined : this.currentProject)
     const limit = query.limit ?? 20
     const scoped = {
       ...query,
@@ -189,7 +203,7 @@ export class LearningMemoryService extends Service {
     }
     const relevant = this.cognitive.recall(scoped)
     const text = query.query?.trim() ?? ''
-    if (text === '' || query.layers !== undefined) return relevant
+    if (text === '' || query.layers !== undefined || query.strictProject || query.promptOnly) return relevant
 
     // Automatic task recall must not erase stable identity/preferences simply
     // because the current wording shares no lexical token with them. Merge a
@@ -315,6 +329,68 @@ export class LearningMemoryService extends Service {
    */
   forgetCognitive(id: MemoryId): Promise<void> {
     return this.queue(() => this.cognitive.forget(id))
+  }
+
+  /** Review personal facts in local Settings. Mutations serialize with session writes.
+   * @param request - Explicit owner action scoped to a selected project.
+   * @returns Page of reviewed user evidence, excluding raw interactions and tool output.
+   */
+  managePersonalMemory(request: OwnerMemoryRequest): Promise<OwnerMemoryPage> {
+    return this.queue(async () => {
+      const projectId = request.project ?? undefined
+      const projects = new Set<string | null>([null])
+      for (const session of this.ctx.sessions.list()) {
+        if (session.header.origin !== 'subagent') projects.add(projectIdFor(session) ?? null)
+      }
+      const records = this.cognitive.personalRecords()
+      for (const record of records) projects.add(record.projectId ?? null)
+      const scoped = records.filter(record => record.projectId === projectId)
+      if (request.action !== 'list') {
+        const old = scoped.find(r => r.id === request.id)
+        if (!old) throw Error('Stale memory')
+        if (request.action === 'forget') {
+          await this.cognitive.forget(old.id)
+        } else {
+          const copy = request.action === 'copy'
+          const target = copy ? request.target ?? undefined : projectId
+          if (copy && (target === projectId || !projects.has(request.target)
+            || records.some(r => r.projectId === target && (old.subject ? r.subject === old.subject : r.content === old.content)))) {
+            throw Error('Invalid destination or conflicting memory')
+          }
+          const text = copy ? old.content : request.text.trim()
+          if (!text || text.length > 420 || !eligibleStatement(text) || /[<>\r\n]/u.test(text)) throw Error('Invalid memory')
+          if (!copy && old.subject?.startsWith('user.commitment.')) throw Error('Use an explicit commitment update')
+          const value = copy ? old.value : old.subject ? durableFact(text) : undefined
+          if (typeof value === 'object' && value.subject !== old.subject || !copy && old.subject && !value) {
+            throw Error('Keep the same fact subject')
+          }
+          const nextValue = typeof value === 'object' ? value.value : value
+          const change: CognitiveMemoryInput = {
+            sessionId: 'owner-' + randomUUID(), eventSeq: 0, occurredAt: Date.now(),
+            kind: old.kind, layers: old.layers, confidence: old.confidence, importance: old.importance,
+            sourceEventType: copy ? 'owner/copy' : 'owner/revision', content: text, summary: text,
+            ...target === undefined ? {} : { projectId: target },
+            ...old.subject ? { subject: old.subject } : {},
+            ...nextValue === undefined ? {} : { value: nextValue },
+          }
+          if (copy) await this.cognitive.remember(change)
+          else await this.cognitive.revise(old.id, change)
+        }
+      }
+      const current = request.action === 'list' ? scoped
+        : this.cognitive.personalRecords().filter(r => r.projectId === projectId)
+      const term = request.search?.trim().toLowerCase()
+      const matches = current.filter(r => !term || r.content.toLowerCase().includes(term))
+        .sort((a, b) => b.lastObservedAt - a.lastObservedAt)
+      const start = request.offset ?? 0
+      return {
+        projects: [...projects], total: matches.length,
+        items: matches.slice(start, start + 25).map(r => ({
+          id: r.id, text: r.content, at: r.lastObservedAt, kind: r.kind, source: r.provenance.sourceEventType,
+          editable: !r.subject?.startsWith('user.commitment.') && r.content.length <= 420,
+        })),
+      }
+    })
   }
 
   /** Return the underlying path for diagnostics and backup tooling. */
@@ -461,22 +537,27 @@ function cognitiveObservationFor(session: Session, event: SessionEvent): Cogniti
     && session.header.origin !== 'subagent' && eligibleStatement(content)
   const decided = authored && /^(?:decidimos|elegimos|escogimos|acordamos|optamos por|we (?:chose|decided|agreed))\s+/iu.test(content)
     && content.length <= 420
-  const durable = authored && !decided ? durableFact(content) : undefined
+  const episode = authored && content.length <= 420
+    && /^(?:terminamos juntos|logramos|completamos|publicamos|we (?:finished|completed|published|achieved))\s+/iu.test(content)
+  const commitment = authored ? commitmentFor(content) : undefined
+  const durable = commitment ?? (authored && !decided && !episode ? durableFact(content) : undefined)
   const projectId = projectIdFor(session)
   const entities = entitiesFor(content, projectId, event.type)
   const error = isErrorEvent(event, content)
   const success = isSuccessEvent(event)
-  const prospective = /\b(?:goal|mission|pending|blocked|blocker|unfinished|follow[- ]?up|pendiente|misión|bloqueo)\b/iu.test(content)
+  const prospective = commitment ? commitment.pending
+    : /\b(?:goal|mission|pending|blocked|blocker|unfinished|follow[- ]?up|pendiente|misión|bloqueo)\b/iu.test(content)
   const procedural = String(event.type) === 'goal/false-pass'
     || event.type.startsWith('tool/')
     || error
     || /\b(?:strategy|workflow|skill|estrategia|flujo|habilidad)\b/iu.test(content)
   const layers: CognitiveMemoryLayer[] = ['autobiographical', 'working', 'episodic', 'temporal']
-  if (durable !== undefined || decided) layers.push('semantic')
+  if (durable !== undefined || decided || episode) layers.push('semantic')
   if (procedural) layers.push('procedural')
   if (prospective) layers.push('prospective')
   if (entities.length > 0) layers.push('associative')
-  const kind: CognitiveMemoryKind = decided ? 'decision' : durable !== undefined
+  const kind: CognitiveMemoryKind = commitment ? commitment.pending ? 'pending' : 'fact'
+    : episode ? 'fact' : decided ? 'decision' : durable !== undefined
     ? 'preference'
     : prospective ? 'pending'
       : error ? 'error'
@@ -493,10 +574,11 @@ function cognitiveObservationFor(session: Session, event: SessionEvent): Cogniti
     sourceEventType: event.type,
     occurredAt: event.time,
     ...projectId === undefined ? {} : { projectId },
-    ...(durable ?? {}),
+    ...durable?.subject ? { subject: durable.subject } : {},
+    ...durable ? { value: durable.value } : {},
     entities,
-    confidence: durable || decided ? 0.95 : error ? 0.9 : 0.7,
-    importance: durable || decided ? 0.95 : prospective || error ? 0.9 : success ? 0.65 : 0.5,
+    confidence: durable || decided || episode ? 0.95 : error ? 0.9 : 0.7,
+    importance: durable || decided || episode ? 0.95 : prospective || error ? 0.9 : success ? 0.65 : 0.5,
   }
 }
 
@@ -609,8 +691,32 @@ function eligibleStatement(text: string): boolean {
   return !/\b(?:contraseña|contrasena|clave|password|secret|token|passcode|pin|api[_ -]?key)\b/iu.test(text)
 }
 
+// Close only an explicitly named, identical commitment. A model's claim of
+// success cannot close one, and remembered intent never authorizes execution.
+function commitmentFor(text: string) {
+  const label = /^(queda pendiente|dejamos pendiente|pendiente:|ya terminamos|resuelto:|still pending:|completed:)\s+/iu.exec(text)
+  const match = label && /^([^.!?\n]{3,180})[.!]?$/u.exec(text.slice(label[0].length))
+  if (!label || !match?.[1]) return undefined
+  const topic = match[1].normalize('NFC').trim().toLowerCase().replace(/\s+/gu, ' ')
+  const pending = /pendiente|pending/iu.test(label[0])
+  return { subject: 'user.commitment.' + topic, value: pending ? 'open' : 'closed', pending }
+}
+
+/** Determine whether a user message already has a unique fact slot.
+ * @param text - Original human statement.
+ * @returns Whether to omit a second, unkeyed automatic copy.
+ */
+export function isStructuredPersonalFact(text: string): boolean {
+  return eligibleStatement(text) && Boolean(durableFact(text)?.subject || commitmentFor(text))
+}
+
 function durableFact(text: string): { subject?: string; value: string } | undefined {
   const direct = text.replace(/^(?:(?:recuerda|no olvides) que |remember (?:that )?|corrección[: ,]+|ahora )/iu, '')
+  const tone = /^(?:cuando estoy|when i am) (cansad[oa]|frustrad[oa]|triste|feliz|tired|frustrated|sad|happy)[, ]+/iu.exec(direct)
+  const response = tone && /^(?:prefiero|i prefer) ([^.!?\n]{2,120})[.!]?$/iu.exec(direct.slice(tone[0].length))
+  if (tone?.[1] && response?.[1]) return { subject: 'user.preference.tone.' + tone[1].toLowerCase(), value: response[1] }
+  const job = /^(?:trabajo como|me dedico a|i work as(?: an?)?)\s+([\p{L} '-]{2,60})[.!]?$/iu.exec(direct)
+  if (job?.[1]) return { subject: 'user.preference.fact.profesion', value: job[1] }
   const fullName = direct.match(/^(?:mi nombre es|me llamo|my name is)\s+([\p{L}'-]+(?: [\p{Lu}][\p{L}'-]+){0,3})[.!]?$/iu)
   if (fullName?.[1] && !/\b(?:y|and|pero|but|soy|vivo|trabajo)\b/iu.test(fullName[1])) {
     return { subject: 'user.identity.name', value: fullName[1] }
@@ -645,6 +751,7 @@ function durableFact(text: string): { subject?: string; value: string } | undefi
 
 function factLabel(label: string): string | undefined {
   const key = label.toLowerCase().normalize('NFKD').replace(/\p{Diacritic}/gu, '').trim()
+  if (key === 'profession') return 'user.preference.fact.profesion'
   if (key === 'nombre' || key === 'name') return 'user.identity.name'
   const known = /^(?:perro|gato|mascota|dog|cat|pet|profesion|profession|proyecto|project|[\p{L} -]+ favorit[oa]|favou?rite [\p{L} -]+)$/u
   if (!known.test(key)) {
@@ -661,6 +768,7 @@ function factLabel(label: string): string | undefined {
 export function requestedFactSubject(text: string): string | undefined {
   const query = text.toLowerCase().normalize('NFKD').replace(/\p{Diacritic}/gu, '').trim()
     .replace(/^[¿\s]*(?:recuerdas |sabes |te acuerdas de |do you remember |do you know )?/u, '').replace(/[.?!\s]+$/u, '')
+  if (query === 'a que me dedico' || query === 'what do i do for work') return 'user.preference.fact.profesion'
   if (query === 'donde vivo' || query === 'where do i live') return 'user.identity.home'
   if (query === 'como me llamo') return 'user.identity.name'
   const match = /^(?:(?:como se llama|cual es|que es) mi |what(?:'s| is) my )([\p{L} -]{2,48})$/u.exec(query)

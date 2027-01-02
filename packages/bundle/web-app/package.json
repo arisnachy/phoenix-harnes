@@ -110,6 +110,7 @@
     "@phoenix-ai/dsh-message-feedback": "workspace:^",
     "@phoenix-ai/dsh-mobile-access": "workspace:^",
     "@phoenix-ai/dsh-session": "workspace:^",
+    "@phoenix-ai/dsh-session-learning": "workspace:^",
     "@phoenix-ai/dsh-session-log-export": "workspace:^",
     "@phoenix-ai/dsh-session-projection-cache": "workspace:^",
     "@phoenix-ai/dsh-session-reference": "workspace:^",

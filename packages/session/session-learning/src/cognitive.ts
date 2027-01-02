@@ -107,6 +107,10 @@ export interface CognitiveMemoryQuery {
   readonly query?: string
   /** Only durable records eligible for a bounded prompt projection. */
   readonly promptOnly?: boolean
+  /** Treat an unassigned project as an exact scope, never a wildcard. */
+  readonly strictProject?: boolean
+  /** Restrict to curated human records, excluding arbitrary tool text. */
+  readonly personal?: boolean
   /** Exact active fact key, independent of the language of the question. */
   readonly subject?: string
   /** Optional exact fact class, used to recover prior assistant decisions. */
@@ -219,6 +223,7 @@ export class CognitiveMemoryLedger {
   private readonly records = new Map<MemoryId, CognitiveMemoryRecord>()
   // IDs only. Read the authoritative version on every lookup, never cached prompt text.
   private readonly promptIds = new Set<MemoryId>()
+  private readonly bySubject = new Map<string, MemoryId>()
   private readonly semanticIds = new Set<MemoryId>()
   private readonly latest = new Map<string | undefined, number>()
   private readonly sourceIndex = new Map<string, MemoryId>()
@@ -269,6 +274,7 @@ export class CognitiveMemoryLedger {
     this.records.clear()
     this.promptIds.clear()
     this.semanticIds.clear()
+    this.bySubject.clear()
     this.latest.clear()
     this.sourceIndex.clear()
     this.terms = new WeakMap()
@@ -284,6 +290,7 @@ export class CognitiveMemoryLedger {
       this.records.clear()
       this.promptIds.clear()
       this.semanticIds.clear()
+      this.bySubject.clear()
       this.latest.clear()
       this.sourceIndex.clear()
       throw error
@@ -300,7 +307,21 @@ export class CognitiveMemoryLedger {
     return this.serialize(() => this.rememberInternal(input))
   }
 
-  private async rememberInternal(input: CognitiveMemoryInput): Promise<CognitiveMemoryRecord> {
+  /** Replace a specific reviewed note without a gap between tombstone and replacement.
+   * @param id - Active owner-selected memory.
+   * @param input - Validated replacement in the same scope.
+   * @returns Updated record.
+   */
+  async revise(id: MemoryId, input: CognitiveMemoryInput): Promise<CognitiveMemoryRecord> {
+    return this.serialize(async () => {
+      const old = this.records.get(id)
+      if (!old || !personalMemory(old) || old.projectId !== input.projectId || old.subject !== input.subject
+        || old.kind !== input.kind || input.sourceEventType !== 'owner/revision') throw Error('Stale memory')
+      return this.rememberInternal(input, old)
+    })
+  }
+
+  private async rememberInternal(input: CognitiveMemoryInput, reviewed?: CognitiveMemoryRecord): Promise<CognitiveMemoryRecord> {
     if (this.loadFailed) throw new Error('cognitive memory: initial ledger load failed; writes suspended')
     validateInput(input)
     const sourceKey = sourceKeyOf(input)
@@ -314,14 +335,14 @@ export class CognitiveMemoryLedger {
       if (existing !== undefined) return { ...existing }
     }
 
-    const previous = input.subject === undefined || !input.layers.includes('semantic')
+    const previous = reviewed ?? (input.subject === undefined || !input.layers.includes('semantic')
       ? undefined
-      : this.currentSubject(input.subject, input.projectId)
+      : this.currentSubject(input.subject, input.projectId))
     // Sessions can replay out of chronological order during startup.
     if (previous && input.sourceEventType === 'user/message' && input.occurredAt < previous.lastObservedAt) {
       return { ...previous }
     }
-    const same = previous !== undefined && sameValue(previous, input)
+    const same = !reviewed && previous !== undefined && sameValue(previous, input)
     if (same) {
       const reinforced: CognitiveLedgerRow = {
         op: 'reinforce',
@@ -355,16 +376,24 @@ export class CognitiveMemoryLedger {
     const limit = query.limit ?? DEFAULT_LIMIT
     if (!Number.isSafeInteger(limit) || limit < 1) throw new TypeError('cognitive memory search limit must be a positive safe integer')
     const queryTokens = [...tokenize(query.query ?? '')]
-    const ids = query.promptOnly ? query.layers?.length === 1 && query.layers[0] === 'semantic'
-      ? this.semanticIds : this.promptIds : undefined
+    const semantic = query.layers?.length === 1 && query.layers[0] === 'semantic'
+    let ids: ReadonlySet<MemoryId> | MemoryId[] | undefined
+    if (query.promptOnly) {
+      ids = semantic ? this.semanticIds : this.promptIds
+      if (semantic && query.subject) {
+        const exact = this.currentSubject(query.subject, query.projectId)
+        ids = exact ? [exact.id] : []
+      }
+    }
     const pool = ids ? Array.from(ids, id => this.records.get(id)).filter(record => record !== undefined)
       : [...this.records.values()]
     const candidates = pool
+      .filter(record => !query.personal || personalMemory(record))
       .filter(record => query.subject === undefined || record.subject === query.subject)
       .filter(record => query.includeHistory === true ? record.status !== 'forgotten' : record.status === 'active')
       .filter(record => query.layers === undefined || query.layers.some(layer => record.layers.includes(layer)))
       .filter(record => query.kind === undefined || record.kind === query.kind)
-      .filter(record => record.projectId === query.projectId || query.projectId === undefined && !query.promptOnly)
+      .filter(record => record.projectId === query.projectId || query.projectId === undefined && !query.promptOnly && !query.strictProject)
       .filter(record => query.sessionId === undefined || record.sessionId === query.sessionId)
       .filter(record => query.from === undefined || record.provenance.occurredAt >= query.from)
       .filter(record => query.to === undefined || record.provenance.occurredAt <= query.to)
@@ -472,6 +501,18 @@ export class CognitiveMemoryLedger {
       .map(record => ({ ...record }))
   }
 
+  /** Read active owner-visible records without copying the chat archive.
+   * @returns Current human evidence for local Settings.
+   */
+  personalRecords(): CognitiveMemoryRecord[] {
+    const result: CognitiveMemoryRecord[] = []
+    for (const id of this.semanticIds) {
+      const record = this.records.get(id)
+      if (record && personalMemory(record)) result.push({ ...record })
+    }
+    return result
+  }
+
   /** Return every canonical record for audit; explicit tombstones remain visible here.
    * @returns all records ordered by recording time.
    */
@@ -497,10 +538,8 @@ export class CognitiveMemoryLedger {
   }
 
   private currentSubject(subject: string, projectId?: string): CognitiveMemoryRecord | undefined {
-    return [...this.records.values()]
-      .filter(record => record.status === 'active' && record.layers.includes('semantic'))
-      .filter(record => record.subject === subject && record.projectId === projectId)
-      .sort((left, right) => right.lastObservedAt - left.lastObservedAt)[0]
+    const id = this.bySubject.get(JSON.stringify([projectId, subject]))
+    return id === undefined ? undefined : this.records.get(id)
   }
 
   private latestActiveObservation(projectId?: string): number {
@@ -539,6 +578,10 @@ export class CognitiveMemoryLedger {
   }
 
   private indexActive(record: CognitiveMemoryRecord): void {
+    if (record.subject && record.layers.includes('semantic')) {
+      this.bySubject.set(JSON.stringify([record.projectId, record.subject]), record.id)
+    }
+    if (personalMemory(record) && this.indexedChars < 2_000_000) this.searchTerms(record)
     if (record.kind !== 'conversation' && record.kind !== 'interaction' && record.kind !== 'event') {
       this.promptIds.add(record.id)
       if (record.layers.includes('semantic')) this.semanticIds.add(record.id)
@@ -554,6 +597,20 @@ export class CognitiveMemoryLedger {
       this.records.set(row.record.id, row.record)
       this.indexActive(row.record)
       this.sourceIndex.set(sourceKeyOf(row.record), row.record.id)
+      // Reconcile earlier releases' two projections of the same human statement
+      // during replay, including a delayed curator write after an owner edit.
+      const source = row.record.provenance.sourceEventType
+      if (source === 'user/message' && personalMemory(row.record)) {
+        this.sourceIndex.set('human:' + eventKey(row.record), row.record.id)
+      } else if (source.startsWith('autonomous/user-')) {
+        const key = eventKey(row.record)
+        this.sourceIndex.set('curated:' + key, row.record.id)
+        const id = this.sourceIndex.get('human:' + key)
+        const original = id && this.records.get(id)
+        if (original && original.status !== 'active') {
+          this.applyRow({ op: 'forget', id: row.record.id, forgottenAt: original.lastObservedAt })
+        }
+      }
       return
     }
     const existing = this.records.get(row.id)
@@ -565,6 +622,12 @@ export class CognitiveMemoryLedger {
       if (updated.status === 'active') this.indexActive(updated)
       return
     }
+    if (existing.provenance.sourceEventType === 'user/message') {
+      const other = this.sourceIndex.get('curated:' + eventKey(existing))
+      if (other && this.records.get(other)?.status === 'active') this.applyRow({ ...row, id: other })
+    }
+    const key = JSON.stringify([existing.projectId, existing.subject])
+    if (this.bySubject.get(key) === row.id) this.bySubject.delete(key)
     this.promptIds.delete(row.id)
     this.semanticIds.delete(row.id)
     for (const key of [undefined, existing.projectId]) {
@@ -618,10 +681,26 @@ function makeRecord(input: CognitiveMemoryInput, supersedes?: MemoryId): Cogniti
   }
 }
 
+/** Identify durable, explicitly human-authored facts and project episodes.
+ * @param record - Stored record with unmodified provenance.
+ * @returns True for personal evidence available to the owner.
+ */
+export function personalMemory(record: CognitiveMemoryRecord): boolean {
+  return record.status === 'active' && record.layers.includes('semantic')
+    && ['user/message', 'owner/revision', 'owner/copy'].includes(record.provenance.sourceEventType)
+    && ['preference', 'decision', 'fact', 'pending'].includes(record.kind)
+}
+
 function sameValue(record: CognitiveMemoryRecord, input: CognitiveMemoryInput): boolean {
+  // Sorting tokens conflates distinct human names and reversals of a decision.
+  if (input.subject?.startsWith('user.')) return (record.value ?? record.content) === (input.value ?? input.content)
   const left = normalize(record.value ?? record.content)
   const right = normalize(input.value ?? input.content)
   return left !== '' && left === right
+}
+
+function eventKey(record: CognitiveMemoryRecord): string {
+  return JSON.stringify([record.projectId, record.sessionId, record.eventSeq])
 }
 
 function deletedUserEvent(input: { sessionId: string; eventSeq: number }): string {
