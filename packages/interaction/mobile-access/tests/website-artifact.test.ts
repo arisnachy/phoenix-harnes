@@ -55,7 +55,7 @@ void test('native website-preview tool and Canvas share standard HTML transport 
   for(const [name,prefix,mime] of [
     ['phoenix_website_preview','phoenix-website','application/vnd.phoenix.website+html'],
     ['phoenix_canvas','phoenix-canvas','application/vnd.phoenix.canvas+html'],
-  ]){
+  ] as const){
     const rows=[{ ...call,data:{ ...call.data,name } },
       { ...result,data:{ ...result.data,meta:{ artifact:{ ...result.data.meta.artifact,id:prefix+':canvas-fixture',mime } } } }]
     const run=fixture(rows)
