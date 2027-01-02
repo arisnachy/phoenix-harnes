@@ -1,3 +1,4 @@
+import { headlinesOnly } from '@phoenix-ai/dsh-web'
 /**
  * Shared topic and geography screening for PHOENIX research, regardless of subject.
  * Deterministic evidence triage: this is NOT factual verification or a model answer.
@@ -123,6 +124,13 @@ export function assessResearchRelevance(question: string, source: WebSearchSourc
   const raw = [source.title ?? '', source.snippet ?? '', url.pathname].join(' ')
   if (/(?:captcha|just a moment|verify you are human|unusual traffic|access denied|robot check|challenge-platform|cf-chl)/iu.test(raw))
     return { relevant: false, score: 0, reason: 'blocked_page' }
+  if (headlinesOnly(question)) {
+    const relevant = selectSearchLeads(question, [source]).length > 0
+    return { relevant, score: relevant ? 10 : 0, reason: relevant ? 'matched' : 'off_topic' }
+  }
+  if (/\b(?:poblacion|population)\b/u.test(normalizeResearchText(question))
+    && !/\b(?:poblacion|population|demografia|demographics|habitantes|inhabitants|censo|census)\b/u.test(normalizeResearchText(raw)))
+    return { relevant: false, score: 0, reason: 'off_topic' }
   const haystack = normalizeResearchText(raw)
   const precision = preciseSearchAnchors(question)
   if (precision.length > 0 && selectSearchLeads(question, [source]).length === 0)
@@ -227,7 +235,7 @@ export function isBlockedResearchBody(body: string): boolean {
  * @returns Plain text excerpt with script, navigation and markup removed.
  */
 export function readableResearchExcerpt(body: string, kind: 'html' | 'text', maxChars = 1600): string {
-  const bounded = body.slice(0, kind === 'html' ? 200_000 : 48_000)
+  const bounded = body.slice(0, kind === 'html' ? 600_000 : 48_000)
   const content = kind === 'html'
     ? bounded.replace(/<(script|style|nav|footer|header|head)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/giu, ' ')
       .replace(/<!--[^]*?-->/gu, ' ')

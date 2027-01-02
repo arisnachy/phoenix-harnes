@@ -12,7 +12,7 @@ import { boundedTechnicalSlice, discoverTechnicalReference, frontTechnicalLead, 
   publicMarkup, type TechnicalReadIdentity } from './technical-reference.ts'
 import { parseFrontTechnicalDocument } from '@phoenix-ai/dsh-tools'
 import type { Context } from '@phoenix-ai/cordis'
-import { awaitSearchWork, filterSearchConstraints, originalSearchRejection,
+import { headlinesOnly, awaitSearchWork, filterSearchConstraints, originalSearchRejection,
   queryWithoutSearchOperators, searchConstraintNotice } from '@phoenix-ai/dsh-web'
 import type { ResearchOutcome, ResearchPlan } from './research.ts'
 import { assessResearchRelevance, hasResearchReadContext, isBlockedResearchBody, normalizeResearchText,
@@ -108,7 +108,17 @@ function relevantExcerpt(content: string, question: string, url: string, technic
   const terms = researchFocus(question).slice(0, 8)
   const numeric = /\b(?:poblacion|population|cuantos|cuantas|cantidad|precio|price|cost|total|porcentaje|percentage|how many)\b/u
     .test(normalizeResearchText(question))
-  const factScore = (sample: string) => numeric && /\d(?:[., \u00a0]?\d){4,}|\d\s*%/u.test(sample) ? 14 : 0
+  const population = /\b(?:poblacion|population|habitantes|inhabitants)\b/u.test(normalizeResearchText(question))
+  const factScore = (sample: string) => {
+    if (!numeric && !population) return 0
+    if (population) {
+      const census = /(?:poblaci[oó]n|population|censo|census)[^\d]{0,60}\d[\d., ]{4,}/iu
+      const count = /\d[\d., ]{3,40}\s*(?:habitantes|inhabitants|personas|millones|million)/iu
+      if (!census.test(sample) && !count.test(sample)) return 0
+      return /20[012]\d/u.test(sample) ? 70 : 45
+    }
+    return /\d(?:[., \u00a0]?\d){4,}|\d\s*%/u.test(sample) ? 14 : 0
+  }
   let best = content.slice(0, 1450)
   let bestScore = -1
   // Inspect overlapping literal windows across the bounded readable text.
@@ -217,6 +227,10 @@ async function readLead(
     if (technical !== undefined && body.length > 48_000)
       return { ...source, status: 'not_checked', httpStatus: result.statusCode, accessedAt,
         detail: 'Technical body exceeds the bounded complete-text reader; no identity inferred from a clipped source.' }
+    if (!technical && result.body.kind === 'html' && question === source.title) {
+      const article = /<article\b[^>]*>([\s\S]{500,}?)<\/article>/iu.exec(body)
+      if (article) body = article[1] ?? body
+    }
     const content = readableResearchExcerpt(body, result.body.kind, 48_000)
     if (technical !== undefined && !hasTechnicalReadIdentity(content, technical))
       return { ...source, status: 'read_off_topic', httpStatus: result.statusCode, accessedAt,
@@ -225,8 +239,13 @@ async function readLead(
       return { ...source, status: 'unavailable', httpStatus: result.statusCode, accessedAt,
         detail: 'Content was too short to substantiate research claims.' }
     }
-    const excerpt = relevantExcerpt(content, question, result.url, technical)
-    if (!hasReadableSubject(question, result.url, excerpt) || technical !== undefined && !hasTechnicalReadIdentity(excerpt, technical)) {
+    const opening = content.slice(0, 1450)
+    const excerpt = question === source.title && technical === undefined && hasReadableSubject(question, result.url, opening)
+      ? opening : relevantExcerpt(content, question, result.url, technical)
+    const populationMissing = /\b(?:poblacion|population)\b/u.test(normalizeResearchText(question))
+      && !/(?:poblaci[oó]n|population|habitantes|inhabitants|demograf|censo|census)/iu.test(excerpt)
+    if (populationMissing || !hasReadableSubject(question, result.url, excerpt)
+      || technical !== undefined && !hasTechnicalReadIdentity(excerpt, technical)) {
       return { ...source, status: 'read_off_topic', httpStatus: result.statusCode, accessedAt,
         detail: 'The retrieved text does not establish the requested identity and topic in context; discarded from evidence.' }
     }
@@ -297,7 +316,9 @@ export async function investigateResearch(
     }).sort((a, b) => {
       const rank = (doc: InvestigationDocument) => {
         const host = sourceOwner(doc.url)
-        return doc.relevanceScore + (currentlyRead.has(host) ? 0 : 30)
+        const demographics = /\b(?:poblacion|population)\b/u.test(normalizeResearchText(evidenceQuestion))
+          && /\b(?:demografia|demographics|censo|census|poblacion|population)\b/u.test(normalizeResearchText(doc.title))
+        return doc.relevanceScore + (demographics ? 50 : 0) + (currentlyRead.has(host) ? 0 : 30)
           - (attemptsByHost.get(host) ?? 0) * 25
       }
       return rank(b) - rank(a)
@@ -419,7 +440,8 @@ export async function investigateResearch(
       // no evidence, but does not discard a completed read. A caller cancellation
       // still aborts the report before any results are returned.
       const checked = await Promise.all(group.map(lead =>
-        readLead(ctx, evidenceQuestion, lead, budgetSignal, technicalExact.get(sourceKey(lead.url)))))
+        readLead(ctx, headlinesOnly(evidenceQuestion) ? lead.title : evidenceQuestion, lead, budgetSignal,
+          technicalExact.get(sourceKey(lead.url)))))
       signal.throwIfAborted()
       budgetExhausted = isBudgetAborted()
       for (const doc of checked) {
@@ -514,7 +536,8 @@ export async function readSearchPassages(
   await Promise.all(candidates.slice(0, 2).map(async ({ question, index }) => {
     const source = sources[index]
     if (!source) return
-    const doc = await readLead(ctx, question, { ...source, title: source.title ?? '', status: 'not_checked', relevanceScore: 0 },
+    const doc = await readLead(ctx, headlinesOnly(question) ? source.title ?? question : question,
+      { ...source, title: source.title ?? '', status: 'not_checked', relevanceScore: 0 },
       signal, undefined, async () => {
         const result = await ctx.tools.execute({
           name: 'web_fetch', arguments: { url: source.url }, signal, parent: exec.token,

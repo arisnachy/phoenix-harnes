@@ -1,5 +1,5 @@
 /** Free-first source discovery. Engines may block automated search; never evade challenges. */
-import { WebError, awaitSearchWork, constrainSearchResult, definitionSearchCode, definitionSearchContext,
+import { headlinesOnly, WebError, awaitSearchWork, constrainSearchResult, definitionSearchCode, definitionSearchContext,
   definitionContextMatches, filterSearchConstraints,
   hasSearchLeadQuality, missingSearchAnchors, preciseSearchAnchors,
   prioritizeSearchLeads, searchQueryVariants, selectSearchLeads, organizationResolution, websiteClaim,
@@ -60,6 +60,25 @@ export class FreeSearchProvider implements WebSearchProvider {
     const cached = this.queryCache.get(cacheKey)
     if (cached !== undefined && cached.expires > Date.now()) return cached.result
 
+    if (headlinesOnly(request.query) && this.engines.includes('news')) {
+      const english = /news|headlines/iu.test(request.query)
+      const feeds = english ? ['https://feeds.bbci.co.uk/news/rss.xml'] : [
+        'https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/portada', 'https://feeds.bbci.co.uk/mundo/rss.xml',
+      ]
+      const groups = await Promise.all(feeds.map(async (feed) => {
+        try {
+          const timeout = Math.min(this.timeoutMs, request.collectionBudgetMs ?? 3200, 3200)
+          const response = await this.fetchEndpoint('news', feed, timeout, signal)
+          return response.status === 200 ? publisherArticles(response.text, feed) : []
+        } catch { return [] }
+      }))
+      signal?.throwIfAborted()
+      const articles = groups.flatMap(group => group.slice(0, 5).map((source, rank) => ({ source, rank })))
+        .sort((a, b) => a.rank - b.rank).map(item => item.source)
+      const selected = selectSearchLeads(request.query, articles)
+      return constrainSearchResult(request.query, { sources: capSources(selected, request.maxResults),
+        truncated: selected.length > (request.maxResults ?? selected.length) })
+    }
     let weakSources: SearchHit[] = []
     let anchored: SearchHit[] = []
     let anchoredTruncated = false
@@ -613,4 +632,29 @@ function rankDiscovery(hits: SearchHit[], plan: ReturnType<typeof discoveryPlan>
       + (plan.year && heading.has(plan.year) ? 6 : plan.year && text.has(plan.year) ? 2 : 0)
     return [{ hit, score }]
   }).sort((a, b) => b.score - a.score).map(item => item.hit)
+}
+
+function publisherArticles(xml: string, feed: string): SearchHit[] {
+  const articles: SearchHit[] = []
+  const seen = new Set<string>()
+  for (const item of xml.split('<item>').slice(1, 101)) {
+    const field = (name: string) => decodeHtml((item.split('<' + name + '>')[1]?.split('</' + name + '>')[0] ?? '')
+      .trim().replace(/^<!\[CDATA\[([\s\S]*)\]\]>$/u, '$1'))
+    const link = field('link')
+    const title = stripHtml(field('title'))
+    const date = new Date(field('pubDate'))
+    if (!URL.canParse(link) || !title || !Number.isFinite(date.getTime()) || date > new Date()
+      || date.toDateString() !== new Date().toDateString()) continue
+    const url = new URL(link)
+    const allowed = feed.includes('elpais.com') ? ['elpais.com'] : ['www.bbc.com', 'www.bbc.co.uk']
+    if (url.protocol !== 'https:' || !allowed.includes(url.host) || url.username || url.password
+      || url.pathname.split('/').filter(Boolean).length < 2) continue
+    url.searchParams.delete('at_medium')
+    url.searchParams.delete('at_campaign')
+    url.hash = ''
+    if (seen.has(url.href)) continue
+    seen.add(url.href)
+    articles.push({ title, url: url.href, snippet: stripHtml(field('description')).slice(0, 420), publishedAt: date.toISOString() })
+  }
+  return articles.sort((a, b) => String(b.publishedAt).localeCompare(String(a.publishedAt)))
 }

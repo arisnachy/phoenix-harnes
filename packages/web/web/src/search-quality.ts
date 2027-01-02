@@ -450,6 +450,11 @@ export function selectSearchLeads<T extends WebSearchSource>(query: string, sour
   const entities = anchors.filter(anchor => !versions.includes(anchor))
   const focus = [...new Set(words(cleanQuery(query)).filter(word => !STOP.has(word) && !/^\d{4}$/u.test(word)))].slice(0, 12)
   return filterSearchConstraints(query, sources).filter((source) => {
+    if (headlinesOnly(query)) {
+      const date = new Date(source.publishedAt ?? '')
+      return Number.isFinite(date.getTime()) && date <= new Date() && date.toDateString() === new Date().toDateString()
+        && URL.canParse(source.url) && new URL(source.url).pathname.length > 1
+    }
     const text = leadText(source)
     if (text === undefined || /captcha|verify you are human|access denied|unusual traffic/iu.test(text)) return false
     if (definitionCode !== undefined) return meaningMetadata(source, definitionCode, query)
@@ -640,4 +645,15 @@ export async function gatherSearchQueries<T>(
   }
   if (successes.length === 0) throw firstFailure
   return { successes, failedIndices }
+}
+
+/**
+ * Identify unqualified headline requests without swallowing a topic, place or explicit date.
+ * @param query - Original query.
+ * @returns Whether dated articles rather than lexical matches are requested.
+ */
+export function headlinesOnly(query: string): boolean {
+  const text = query.trim().replace(/[?.!]$/u, '')
+  return /^(?:las |dame |principales |últimas |ultimas )*noticias(?: de hoy| hoy| actuales)?$/iu.test(text)
+    || /^(?:today['’]s |latest |top )?(?:news|headlines)(?: today)?$/iu.test(text)
 }

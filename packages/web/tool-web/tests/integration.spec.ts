@@ -227,3 +227,9 @@ it('offers interactive recovery only within the agent browser scope, without aut
   expect(await search()).toContain('Google Search')
   expect(execute).not.toHaveBeenCalled()
 })
+
+it('retains readable article text after a long HTML head without leaking the header', async () => {
+  const { readableResearchExcerpt } = await import('../src/research-relevance.ts')
+  const body = '<head><style>' + 'x'.repeat(120000) + '</style></head><body>Texto de la noticia.</body>'
+  expect(readableResearchExcerpt(body, 'html')).toBe('Texto de la noticia.')
+})
