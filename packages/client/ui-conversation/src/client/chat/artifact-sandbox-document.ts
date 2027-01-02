@@ -1,3 +1,81 @@
+/** Recognize presentation intent only; the result never changes iframe authority. */
+function paletteAttribute(tag: string, name: string): string | undefined {
+  const pattern = /([^\s=<>/]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))/gu
+  for (const match of tag.matchAll(pattern)) {
+    if (match[1]?.toLowerCase() === name) return match[2] ?? match[3] ?? match[4]
+  }
+  return undefined
+}
+
+function pairedPalette(declarations: string): boolean {
+  let foreground = false
+  let background = false
+  const properties = /(?:^|;)\s*(color|background(?:-color)?)\s*:\s*([^;{}]+)(?=;|$)/giu
+  for (const match of declarations.matchAll(properties)) {
+    const property = match[1]?.toLowerCase()
+    const value = match[2]?.replace(/\s*!important\s*$/iu, '').trim() ?? ''
+    // A CSS-wide reset, transparent color, or URL alone is not a palette.
+    const concrete = value !== '' && !/^(?:transparent|none|inherit|initial|unset|revert(?:-layer)?)$/iu.test(value)
+      && !/^url\(/iu.test(value)
+    if (property === 'color') foreground = concrete
+    else background = concrete
+  }
+  return foreground && background
+}
+
+/** Auto-detect only a complete direct, unconditionally authored body pair.
+ * Arbitrary selector/media inference is intentionally avoided. Authors with
+ * more complex palettes may set the explicit presentation-only meta option. */
+function hasDirectBodyPalette(css: string): boolean {
+  // Remove comments and quoted strings for control-flow scanning, not output.
+  const source = css.replace(/\/\*[\s\S]*?\*\//gu, '').replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/gu, '""')
+  const bodyRules: string[] = []
+  let depth = 0
+  let start = 0
+  let bodyStart = 0
+  let directBody = false
+  let round = 0
+  for (let index = 0; index < source.length; index++) {
+    const char = source[index]
+    if (char === '(') round++
+    else if (char === ')' && round > 0) round--
+    else if (round === 0 && char === '{') {
+      if (depth === 0) {
+        directBody = /^(?:body|html\s*,\s*body|body\s*,\s*html)$/iu.test(source.slice(start, index).trim())
+        bodyStart = index + 1
+      }
+      depth++
+    } else if (round === 0 && char === '}' && depth > 0) {
+      if (--depth === 0) {
+        if (directBody) bodyRules.push(source.slice(bodyStart, index))
+        start = index + 1
+      }
+    } else if (depth === 0 && round === 0 && char === ';') start = index + 1
+  }
+  return pairedPalette(bodyRules.join(';'))
+}
+
+function prefersAuthoredPalette(head: string, bodyAttributes: string): boolean {
+  // Ignore presentation-looking data inside comments/scripts.
+  const markup = head.replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script\s*>/giu, '')
+  const metadata = markup.replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/giu, '')
+  let explicitAuthored = false
+  for (const tag of metadata.matchAll(/<meta\b[^>]*>/giu)) {
+    if (paletteAttribute(tag[0], 'name')?.toLowerCase() !== 'phoenix-ui-palette') continue
+    const mode = paletteAttribute(tag[0], 'content')?.toLowerCase()
+    if (mode === 'host') return false
+    if (mode === 'authored') explicitAuthored = true
+  }
+  if (explicitAuthored || pairedPalette(paletteAttribute(bodyAttributes, 'style') ?? '')) return true
+  const styles = [...markup.matchAll(/<style\b([^>]*)>([\s\S]*?)<\/style\s*>/giu)]
+    .filter((match) => {
+      const media = paletteAttribute(match[1] ?? '', 'media')?.trim().toLowerCase()
+      const type = paletteAttribute(match[1] ?? '', 'type')?.trim().toLowerCase()
+      return (media === undefined || media === '' || media === 'all') && (type === undefined || type === '' || type === 'text/css')
+    })
+    .map(match => match[2] ?? '').join('\n')
+  return hasDirectBodyPalette(styles)
+}
 /** Produce an isolated preview document shared with the independent browser playtest. */
 export function sandboxDocument(
   html: string, executable: boolean, gameDiagnostics = false, allowExternalImages = false, website = false,
@@ -43,6 +121,9 @@ export function sandboxDocument(
   // Isolated iframe documents cannot inherit Phoenix theme CSS custom properties.
   // Reconcile genuine forms with the Host palette, without touching games or art.
   const themedForm = !gameDiagnostics && !website && /<(?:form|input|select|textarea|fieldset)\b/i.test(html)
+  const authoredHtmlAttrs = /<html\b([^>]*)>/i.exec(html)?.[1] ?? ''
+  const authoredBodyAttrs = /<body\b([^>]*)>/i.exec(html)?.[1] ?? ''
+  const authoredPalette = themedForm && prefersAuthoredPalette(head, authoredBodyAttrs)
   // Low-specificity defaults for generated documents and widgets; authored CSS wins.
   const documentStyle = !gameDiagnostics
     ? '<style data-phoenix-document-defaults="true">'
@@ -59,14 +140,18 @@ export function sandboxDocument(
       + ':where(details){padding-block:.4rem}:where(summary){cursor:pointer}'
       + '</style>'
     : ''
-  const themeStyle = themedForm
-    ? '<style data-phoenix-form-theme="true">'
+  const paletteTokens = themedForm
+    ? '<style data-phoenix-palette-tokens="true">'
       + ':root{--phoenix-ui-bg:#faf8f5;--phoenix-ui-surface:#fcfaf7;--phoenix-ui-muted:#f2ede7;'
       + '--phoenix-ui-text:#292420;--phoenix-ui-secondary:#746961;--phoenix-ui-border:#dfd6ce;'
       + '--phoenix-ui-accent:#ea5b22;--phoenix-ui-scheme:light;color-scheme:var(--phoenix-ui-scheme)}'
       + '@media(prefers-color-scheme:dark){:root{--phoenix-ui-bg:#1d1b1a;'
       + '--phoenix-ui-surface:#282523;--phoenix-ui-muted:#332e2b;--phoenix-ui-text:#f4eee8;'
       + '--phoenix-ui-secondary:#c5b7a9;--phoenix-ui-border:#514840;--phoenix-ui-accent:#f39a5c;--phoenix-ui-scheme:dark;color-scheme:var(--phoenix-ui-scheme)}}'
+      + '</style>'
+    : ''
+  const themeStyle = themedForm && !authoredPalette
+    ? '<style data-phoenix-form-theme="true">'
       + 'html,body{background:var(--phoenix-ui-bg)!important;color:var(--phoenix-ui-text)!important}'
       + 'body{padding:clamp(12px,2.2vw,22px)!important;line-height:1.5}'
       + 'body :where(main,article,section,form,header,footer,[class*="card"],[class*="panel"],'
@@ -137,5 +222,11 @@ export function sandboxDocument(
   if (gameDiagnostics) {
     return `<!doctype html><html${gameHtmlAttrs}><head>${headPrefix}${runtimeErrors}${gameStyle}${head}</head><body${gameBodyAttrs}>${dependencyNotice}${body}${heightReporter}</body></html>`
   }
-  return `<!doctype html><html><head>${headPrefix}${formRuntimeErrors}${documentStyle}${head}${layoutStyle}${themeStyle}</head><body>${dependencyNotice}${body}${themeBridge}${heightReporter}</body></html>`
+  if (authoredPalette) {
+    // Defaults and available Host tokens precede authored CSS. Preserve paired
+    // colors together (and semantic root/body attributes) instead of mixing
+    // palettes. The same CSP, runtime diagnostics and theme/height messages apply.
+    return `<!doctype html><html${authoredHtmlAttrs}><head>${headPrefix}${formRuntimeErrors}${documentStyle}${layoutStyle}${paletteTokens}${head}</head><body${authoredBodyAttrs}>${dependencyNotice}${body}${themeBridge}${heightReporter}</body></html>`
+  }
+  return `<!doctype html><html><head>${headPrefix}${formRuntimeErrors}${documentStyle}${head}${layoutStyle}${paletteTokens}${themeStyle}</head><body>${dependencyNotice}${body}${themeBridge}${heightReporter}</body></html>`
 }

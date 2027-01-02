@@ -166,6 +166,28 @@ describe('HARDNESS inline artifact renderer', () => {
     }), '*')
   })
 
+  it('preserves a complete authored mini-app palette while keeping the isolated form runtime', () => {
+    render(<HardnessArtifactNodeView {...props({
+      artifactId: 'authored-mini-app',
+      mime: 'application/vnd.phoenix.canvas+html',
+      title: 'Exploración visual',
+      data: '<html lang="es"><head><style>body{color:#eee;background:#241913}.result{background:#181211}</style>'
+        + '</head><body class="experience"><main class="card"><input><output class="result">Valor</output></main></body></html>',
+      executable: true,
+    })} />)
+    const frame = screen.getByTitle('Exploración visual') as HTMLIFrameElement
+    const srcDoc = frame.getAttribute('srcdoc')
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(srcDoc).toContain('lang="es"')
+    expect(srcDoc).toContain('class="experience"')
+    expect(srcDoc).toContain('color:#eee;background:#241913')
+    expect(srcDoc).not.toContain('data-phoenix-form-theme')
+    expect(srcDoc).toContain('data-phoenix-palette-tokens')
+    expect(srcDoc).toContain('phoenix-artifact-theme')
+    expect(srcDoc).toContain('data-phoenix-form-error')
+    expect(srcDoc).toContain("connect-src 'none'")
+    expect(srcDoc).toContain('img-src data: blob:')
+  })
   it('preserves professional website art direction, semantic form and strict offline sandbox', () => {
     render(<HardnessArtifactNodeView {...props({
       artifactId: 'website-1',

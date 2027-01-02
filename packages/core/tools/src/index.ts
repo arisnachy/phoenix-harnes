@@ -1,3 +1,4 @@
+import { CanvasReceiptAuthority } from './canvas-receipt-authority.ts'
 import { recentCapabilityReceipt, recentSessionNumericTools } from './local-capability-history.js'
 /**
  * Tool registry, model presentation modes, and pre/guard/around/post/result
@@ -30,7 +31,7 @@ import type { ToolSdkSchema } from './ts-types.ts'
 import { renderToolsSdkPy } from './py-types.ts'
 import { parsePublicNavigation, parsePublicReading, PUBLIC_BROWSER_NAVIGATE } from './public-navigation.ts'
 
-import { interactiveMiniAppIntent } from './interactive-mini-app.ts'
+import { contextualCanvasRevisionIntent, interactiveMiniAppIntent, type CanvasRevisionContext } from './interactive-mini-app.ts'
 export { interactiveMiniAppIntent } from './interactive-mini-app.ts'
 export { parsePublicNavigation, parsePublicReading, PUBLIC_BROWSER_NAVIGATE, type PublicNavigationRequest } from './public-navigation.ts'
 
@@ -853,13 +854,14 @@ function localTemporaryToolIntent(query: string, events: NonNullable<Partial<Age
 }
 
 /** Pick high-confidence native starting points; never run it here. */
-function localInitialCapability(text: string, events: NonNullable<Partial<Agent>['session']>['events'] = []): readonly string[] {
+function localInitialCapability(text: string, events: NonNullable<Partial<Agent>['session']>['events'] = [],
+  canvasRevision?: CanvasRevisionContext): readonly string[] {
   const query = localDiscoveryText(text)
   const autonomy = localAutonomyInitialCapabilities(query)
   if (autonomy !== undefined) return autonomy
   if (localTemporaryToolIntent(query, events)) return ['phoenix_tool_factory']
   if (localWebsitePreviewIntent(text, query)) return ['phoenix_website_preview']
-  if (interactiveMiniAppIntent(text)) return ['phoenix_canvas']
+  if (interactiveMiniAppIntent(text) || canvasRevision !== undefined && contextualCanvasRevisionIntent(canvasRevision)) return ['phoenix_canvas']
   const personal = compoundPersonalCapabilities(query) ?? localDeviceInitialCapabilities(query)
     ?? personalAssistantInitialCapabilities(text, query)
   if (personal !== undefined) return personal
@@ -1622,6 +1624,25 @@ export interface ToolRuntimeScheduler {
  * @internal
  */
 export const TOOL_RUNTIME_SCHEDULER: unique symbol = Symbol('@phoenix-ai/dsh-tools.scheduler')
+/** Internal native bridges are intentionally absent from the named Cordis service API. */
+const CAPTURE_NATIVE_CANVAS_WRITE: unique symbol = Symbol('@phoenix-ai/dsh-tools.native-canvas-capture')
+const CONSUME_NATIVE_CANVAS_WRITE: unique symbol = Symbol('@phoenix-ai/dsh-tools.native-canvas-consume')
+
+/** Capture only a committed native write's current scheduler-owned execution.
+ * @internal
+ */
+export function captureNativeCanvasWrite(runtime: ToolRuntime, exec: ToolRunContext, path: string, html: string): void {
+  runtime[CAPTURE_NATIVE_CANVAS_WRITE](exec, path, html)
+}
+
+/** Consume a current-turn receipt only from the real native Canvas body.
+ * @internal
+ */
+export function consumeNativeCanvasWrite(runtime: ToolRuntime | undefined, exec: ToolRunContext, id: string): string {
+  if (runtime === undefined) throw Error('CANVAS_HTML_RECEIPT_UNVERIFIABLE')
+  return runtime[CONSUME_NATIVE_CANVAS_WRITE](exec, id)
+}
+
 
 /** Canonical error code for cancellation after a tool body was invoked. */
 export const TOOL_ABORTED = 'ABORTED'
@@ -1990,6 +2011,8 @@ export class ToolRuntime extends Service {
   private concludingExecutions = new WeakSet<ToolExecution>()
   /** Original caller cancellation, kept outside the wrapper-mutable execution object. */
   private cancellationStates = new WeakMap<ToolRunContext, ToolCancellationState>()
+  private readonly canvasReceipts = new CanvasReceiptAuthority()
+  private readonly activeNativeBody = new WeakMap<ToolRunContext, ToolDefinition>()
   /** Only the internal scheduler can preserve admission for a wire-offered call. */
   private readonly wireOfferedExecutions = new WeakMap<ToolExecution, { name: string; agent: Agent | undefined }>()
   /** Definition-owned final content transform snapshotted before policy begins. */
@@ -2080,6 +2103,7 @@ export class ToolRuntime extends Service {
         }
         return
       }
+      this.canvasReceipts.clear(agent)
       this.internalCheckpoint.delete(agent)
       this.lastHumanClaimTurn.set(agent, turn)
       this.eagerLocalTools.delete(agent)
@@ -2221,8 +2245,10 @@ export class ToolRuntime extends Service {
     })
     // Never leak a gate into a later turn when a model elects to answer
     // without using a tool.
+    ctx.on('agent/disposed', ({ agent }) => { this.canvasReceipts.clear(agent) })
     ctx.on('agent/status', ({ agent, status }) => {
       if (status === 'idle') {
+        this.canvasReceipts.clear(agent)
         this.nativeImageFirst.delete(agent)
         this.actualHumanText.delete(agent)
         this.semanticMedia.delete(agent)
@@ -2498,8 +2524,10 @@ export class ToolRuntime extends Service {
           if (layer.mode !== undefined) {
             throw new Error(`tools.presentAs("${mode}") conflicts with "${layer.mode}" already declared for this scope; one composition selects one presentation`)
           }
-          layer.mode = mode
-          return () => { layer.mode = undefined }
+          return this.canvasRegistrationMutation(scopeOf(ctx), mode === 'code', () => {
+            layer.mode = mode
+            return () => { layer.mode = undefined }
+          })
         },
         { label: 'tools.presentAs()' },
       )
@@ -3180,7 +3208,14 @@ export class ToolRuntime extends Service {
           if (explicit.length === LOCAL_DISCOVERY_LIMIT) break
         }
       }
-      const requested = localInitialCapability(human, (scope as Partial<Agent>).session?.events ?? [])
+      const actualHuman = this.actualHumanText.get(scope), humanTurn = this.lastHumanClaimTurn.get(scope)
+      // Contextual Canvas selection requires the actual current human claim and real same-session surface,
+      // not synthetic assembly text, a plugin notice or a tool-result quotation.
+      const revision = agent !== undefined && agent === scope && actualHuman !== undefined && humanTurn !== undefined
+        ? { events: agent.session.events, visibleSeqs: agent.session.surface.nodes, currentHumanText: actualHuman,
+          currentTurn: humanTurn, firstLiveSeq: agent.session.firstLiveSeq,
+          ...(incomingUserText === actualHuman ? { claimedBeforeSurface: true as const } : {}) } : undefined
+      const requested = localInitialCapability(human, (scope as Partial<Agent>).session?.events ?? [], revision)
       // An app-opening route requires the exact-name discovery capability first.
       // Legacy catalogs without it may offer existing read-only environment inspection,
       // but never promote a direct Computer mutation as a substitute.
@@ -3422,7 +3457,8 @@ export class ToolRuntime extends Service {
     }
     return this.layers.effect(
       this.ctx,
-      layer => layer.tools.insert(name, definition),
+      layer => this.canvasRegistrationMutation(scopeOf(this.ctx), name === 'write' || name === 'phoenix_canvas',
+        () => layer.tools.insert(name, definition)),
       { label: 'tools.register()' },
     )
   }
@@ -3458,7 +3494,9 @@ export class ToolRuntime extends Service {
     }
     return this.layers.effect(
       this.ctx,
-      layer => layer.restrictions.append(compiled),
+      layer => this.canvasRegistrationMutation(scope, ['write', 'phoenix_canvas'].some(name =>
+        (compiled.allow !== undefined && !compiled.allow.has(name)) || compiled.deny?.has(name) === true),
+      () => layer.restrictions.append(compiled)),
       { label: 'tools.restrict()' },
     )
   }
@@ -3475,7 +3513,8 @@ export class ToolRuntime extends Service {
     const names = new Set(allow)
     return this.layers.effect(
       this.ctx,
-      layer => layer.globalAllowlists.append(names),
+      layer => this.canvasRegistrationMutation(scopeOf(this.ctx), !names.has('write') || !names.has('phoenix_canvas'),
+        () => layer.globalAllowlists.append(names)),
       { label: 'tools.limitGlobalTools()' },
     )
   }
@@ -3957,6 +3996,55 @@ export class ToolRuntime extends Service {
     }
   }
 
+  /** Invalidate receipt generations on relevant insertion and actual effect disposal. */
+  private canvasRegistrationMutation(scope: ScopeKey | undefined, relevant: boolean, apply: () => () => void): () => void {
+    const undo = apply()
+    if (!relevant) return undo
+    this.canvasReceipts.clear(scope)
+    return () => { try { undo() } finally { this.canvasReceipts.clear(scope) } }
+  }
+
+  /** Verify current root, session, human claim and the still-registered source definition. */
+  private canvasReceiptLive(agent: Agent, session: Agent['session'], definition: ToolDefinition, turn: number): boolean {
+    const agents = this.ctx.get('agents'), sessions = this.ctx.get('sessions')
+    return agent.status === 'running' && agent.session === session && agents?.get(agent.id) === agent
+      && sessions?.get(agent.id) === session && agents.roots().includes(agent)
+      && this.lastHumanClaimTurn.get(agent) === turn && this.get('write', agent) === definition
+      && this.get('phoenix_canvas', agent) !== undefined
+  }
+
+  /** Called only by trusted native write after successful filesystem commit.
+   * @param exec - live scheduler-owned execution.
+   * @param path - backend-resolved path, never reread.
+   * @param html - exact successful backend output.
+   */
+  [CAPTURE_NATIVE_CANVAS_WRITE](exec: ToolRunContext, path: string, html: string): void {
+    try {
+      if (!/\.html?$/iu.test(path) || html.length > 2 * 1024 * 1024) return
+      const agent = exec.agent, state = this.cancellationStates.get(exec)
+      if (!agent || state?.bodyInvoked !== true || state.callerSignal.aborted || exec.signal.aborted) return
+      const turn = this.lastHumanClaimTurn.get(agent), definition = this.activeNativeBody.get(exec)
+      if (turn !== undefined && definition && this.canvasReceiptLive(agent, agent.session, definition, turn))
+        this.canvasReceipts.capture(exec, definition, path, html, turn, state.callerSignal)
+    } catch {
+      this.canvasReceipts.discard(exec)
+    }
+  }
+
+  /** Called only by the native Canvas body; no extra permission or filesystem access.
+   * @param exec - live scheduler-owned Canvas execution.
+   * @param id - opaque one-use current-turn receipt identifier.
+   * @returns exact private HTML for existing sandbox presentation.
+   */
+  [CONSUME_NATIVE_CANVAS_WRITE](exec: ToolRunContext, id: string): string {
+    const state = this.cancellationStates.get(exec)
+    const body = this.activeNativeBody.get(exec)
+    if (state?.bodyInvoked !== true || state.callerSignal.aborted || exec.signal.aborted
+      || body === undefined || body !== this.get('phoenix_canvas', exec.agent)) throw Error('CANVAS_HTML_RECEIPT_UNVERIFIABLE')
+    return this.canvasReceipts.consume(exec, id, pending =>
+      this.canvasReceiptLive(pending.agent, pending.session, pending.definition, pending.turn))
+  }
+
   /** Whether the original caller signal is currently aborted. */
   private callerCancelled(exec: ToolRunContext): boolean {
     const state = this.cancellationStates.get(exec)
@@ -4001,6 +4089,10 @@ export class ToolRuntime extends Service {
       const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, this.wasWireOffered(exec))
       if (!tool) throw new ToolNotFoundError(exec.name)
       state.bodyInvoked = true
+      this.activeNativeBody.set(exec, tool)
+      if (exec.name === 'write') {
+        try { this.canvasReceipts.begin(exec) } catch { this.canvasReceipts.discard(exec) }
+      }
       const returned = await tool.execute(exec.arguments, exec)
       const result = this.createSuccessResult(exec, tool, returned)
       return isAborted(signal)
@@ -4009,6 +4101,7 @@ export class ToolRuntime extends Service {
     } catch (error: unknown) {
       return toolErrorResult(error)
     } finally {
+      this.activeNativeBody.delete(exec)
       fused.dispose()
       exec.signal = wrapperSignal
     }
@@ -4095,6 +4188,19 @@ export class ToolRuntime extends Service {
       finalResult = this.materializeFinalResult(this.applyFinalContent(exec, materializedResult))
     } catch (error: unknown) {
       finalResult = this.materializeFinalResult(toolErrorResult(error))
+    }
+    if (exec.name === 'write') {
+      try {
+        const receipt = this.canvasReceipts.complete(exec, finalResult, pending =>
+          this.canvasReceiptLive(pending.agent, pending.session, pending.definition, pending.turn))
+        if (receipt !== undefined && !finalResult.isError) {
+          finalResult = this.materializeFinalResult({ ...finalResult, content: [...finalResult.content,
+            { type: 'text', text: `Canvas receipt: ${receipt}. Use receipt_id with purpose=mini-app to display this exact HTML in the current turn.`
+              + ' Do not regenerate it.' }] })
+        }
+      } catch {
+        this.canvasReceipts.discard(exec)
+      }
     }
     this.notifyResult(exec, finalResult)
     return finalResult

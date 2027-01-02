@@ -6,7 +6,7 @@
  */
 
 import type { Context } from '@phoenix-ai/cordis'
-import { defineTool } from '@phoenix-ai/dsh-tools'
+import { captureNativeCanvasWrite, defineTool } from '@phoenix-ai/dsh-tools'
 import type { DiffCallView, DiffResultView, ToolResult } from '@phoenix-ai/dsh-tools'
 import { FsError, type FsWriteIntent, type FsWriteOutcome } from '@phoenix-ai/dsh-fs'
 import type {} from '@phoenix-ai/dsh-fs'
@@ -151,6 +151,8 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController): void
       }
       // Record the present observation (a no-op when no policy plugin listens).
       ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version }, exec)
+      // Optional acceleration must never turn a committed file write into failure.
+      try { captureNativeCanvasWrite(ctx.tools, exec, target.displayPath, outcome.after) } catch { /* no receipt */ }
       return {
         path: target.displayPath,
         operation: outcome.operation,

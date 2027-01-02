@@ -63,7 +63,7 @@ describe('phoenix_canvas tool', () => {
     expect(tool.description).toContain('do not claim full XLSX support')
     expect(tool.parameters).toEqual(expect.objectContaining({
       type: 'object',
-      required: ['title', 'html'],
+      required: ['title'],
     }))
   })
 

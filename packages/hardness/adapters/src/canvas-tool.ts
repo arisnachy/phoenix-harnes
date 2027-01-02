@@ -1,4 +1,4 @@
-import { defineTool, type ToolDefinition, type ToolRunContext } from '@phoenix-ai/dsh-tools'
+import { consumeNativeCanvasWrite, defineTool, type ToolDefinition, type ToolRunContext } from '@phoenix-ai/dsh-tools'
 import type { ContentBlock } from '@phoenix-ai/dsh-llm'
 import { createHash } from 'node:crypto'
 import { readWorkspaceGameHtml } from './game-tool.ts'
@@ -100,7 +100,7 @@ export const PHOENIX_WEBSITE_MIME = 'application/vnd.phoenix.website+html'
 export function createPhoenixCanvasTool(reader?: AssetReader): ToolDefinition {
   return defineTool({
     name: 'phoenix_canvas',
-    description: 'Create an inline HTML mini-app whenever interaction adds material value to the answer, even without an explicit HTML request: calculators, simulations, explorations, educational demonstrations, timelines with controls, what-if scenarios, and functional prototypes. Choose by intent, not keywords; use plain text for ordinary conversation and native components when sufficient. Keep it compact, accessible, responsive, self-contained and functional using inline CSS and JavaScript; do not use external CDNs, invented data, or unnecessary tools. NEVER use phoenix_canvas for an ordinary chart (line, bar, pie, time series) or data dashboard, nor to fake an interactive 3D model with a static image; use phoenix_studio3d for orbitable geometry or spatially useful 3D product/showroom/interior scenes in apps; ordinary UI stays in phoenix_canvas: prefer phoenix_visualize for structured charts, because external JS/CSS CDNs are blocked by the iframe security policy and may show an empty screen. A simple fictional chart is one phoenix_visualize call with chartType:line and demo:true. For assistant-generated clinical scales, choose native declarative generative-ui instead of this HTML tool when possible: a fenced JSON object with component=scale_form, version=1, props={title,items:[{id,question,options:[{label,score}]}],bands:[{max,label,tone}]}; score choices must be distinct and real clinical instruments need validated scoring sources. For editable spreadsheet replies, prefer native component=spreadsheet, version=1, props={id,title,columns:[string],rows:[[string]]}; formula cells may use =B2*C2 or =SUM(D2:D5). CSV import/export exists, but do not claim full XLSX support. Native interactions never trigger an LLM round trip. The canvas renders directly inside Phoenix, inside the chat conversation with automatic height; do not open a side workspace or editor file and do not create a Cursor/Codex .canvas.tsx file. For a preview, demo, form, scale or local calculator, delivery completes the request: all subsequent interactions and calculations run inside the HTML with local JavaScript, without model calls. Do not spawn teammates, reopen QA, browse or audit the canvas after delivery. Exception: a professional website uses purpose=website. It is an early preview, not completion. Create distinct art direction appropriate to its audience and business; use actual authorized user images and images produced by native image_generation in this turn, referenced by phoenix-image:1, phoenix-image:2 etc. in order of receipt. The Host embeds those verified bytes without external URLs. Inspect the actual page at desktop and mobile widths, fix meaningful defects, and deliver the verified site.' + WEBSITE_AGENT_GUIDANCE + ' Set continueAfterDisplay=true ONLY if the user explicitly requested additional work after presenting an ordinary mini-app.',
+    description: 'Create an inline HTML mini-app whenever interaction adds material value to the answer, even without an explicit HTML request: calculators, simulations, explorations, educational demonstrations, timelines with controls, what-if scenarios, and functional prototypes. Choose by intent, not keywords; use plain text for ordinary conversation and native components when sufficient. Keep it compact, accessible, responsive, self-contained and functional using inline CSS and JavaScript; do not use external CDNs, invented data, or unnecessary tools. NEVER use phoenix_canvas for an ordinary chart (line, bar, pie, time series) or data dashboard, nor to fake an interactive 3D model with a static image; use phoenix_studio3d for orbitable geometry or spatially useful 3D product/showroom/interior scenes in apps; ordinary UI stays in phoenix_canvas: prefer phoenix_visualize for structured charts, because external JS/CSS CDNs are blocked by the iframe security policy and may show an empty screen. A simple fictional chart is one phoenix_visualize call with chartType:line and demo:true. For assistant-generated clinical scales, choose native declarative generative-ui instead of this HTML tool when possible: a fenced JSON object with component=scale_form, version=1, props={title,items:[{id,question,options:[{label,score}]}],bands:[{max,label,tone}]}; score choices must be distinct and real clinical instruments need validated scoring sources. For editable spreadsheet replies, prefer native component=spreadsheet, version=1, props={id,title,columns:[string],rows:[[string]]}; formula cells may use =B2*C2 or =SUM(D2:D5). CSV import/export exists, but do not claim full XLSX support. Native interactions never trigger an LLM round trip. The canvas renders directly inside Phoenix, inside the chat conversation with automatic height; do not open a side workspace or editor file and do not create a Cursor/Codex .canvas.tsx file. For a preview, demo, form, scale or local calculator, delivery completes the request: all subsequent interactions and calculations run inside the HTML with local JavaScript, without model calls. Do not spawn teammates, reopen QA, browse or audit the canvas after delivery. Exception: a professional website uses purpose=website. It is an early preview, not completion. Create distinct art direction appropriate to its audience and business; use actual authorized user images and images produced by native image_generation in this turn, referenced by phoenix-image:1, phoenix-image:2 etc. in order of receipt. The Host embeds those verified bytes without external URLs. Inspect the actual page at desktop and mobile widths, fix meaningful defects, and deliver the verified site.' + WEBSITE_AGENT_GUIDANCE + ' If a native write already returned a Canvas receipt in this turn for a mini-app, use receipt_id and purpose=mini-app without repeating html; never guess or use a file path as receipt. Set continueAfterDisplay=true ONLY if the user explicitly requested additional work after presenting an ordinary mini-app.',
     parameters: {
       title: {
         type: 'string',
@@ -109,9 +109,13 @@ export function createPhoenixCanvasTool(reader?: AssetReader): ToolDefinition {
       },
       html: {
         type: 'string',
-        required: true,
-        description: 'Complete HTML or an HTML fragment for the canvas. Inline CSS and JavaScript are supported inside the sandbox.',
+        description: 'Complete HTML or an HTML fragment for the canvas. Inline CSS and JavaScript are supported inside the sandbox. '
+          + 'For a deliberate complete palette use <meta name="phoenix-ui-palette" content="authored"> in the head '
+          + 'and pair every foreground with its actual background; use content="host" for ordinary themed forms. '
+          + 'Keep controls and full numeric outputs readable at 390px and at desktop widths, including large values, '
+          + 'by choosing responsive layout and contrast in both light and dark user themes.',
       },
+      receipt_id: { type: 'string', description: 'Instead of html, exact opaque current-turn Canvas receipt returned by native write; purpose=mini-app is required.' },
       purpose: { type: 'string', enum: ['website', 'mini-app'], description: 'Use website for a professional website preview that needs browser visual and functional QA; ordinary mini-apps retain fast completion.' },
       interactive: {
         type: 'boolean',
@@ -149,7 +153,7 @@ export function createPhoenixCanvasTool(reader?: AssetReader): ToolDefinition {
           id: value.artifactId,
           mime: args.purpose === 'website' ? PHOENIX_WEBSITE_MIME : PHOENIX_CANVAS_MIME,
           title: value.title,
-          data: value.html ?? args.html,
+          data: value.html ?? args.html ?? '',
           executable: args.interactive !== false,
         },
       }),
@@ -157,9 +161,11 @@ export function createPhoenixCanvasTool(reader?: AssetReader): ToolDefinition {
     async execute(args, exec) {
       const title = args.title.trim()
       if (title.length === 0) throw new Error('title must be a non-empty string')
-      if (args.html.trim().length === 0) throw new Error('html must be a non-empty string')
+      if (args.receipt_id !== undefined && (args.html !== undefined || args.purpose !== 'mini-app')) throw Error('CANVAS_HTML_RECEIPT_UNVERIFIABLE')
+      const html = args.receipt_id === undefined ? args.html : consumeNativeCanvasWrite(exec.agent?.ctx.get('tools'), exec, args.receipt_id)
+      if (typeof html !== 'string' || html.trim().length === 0) throw new Error('html must be a non-empty string')
       if (args.purpose === 'website') {
-        const prepared = await embedWebsiteImages(args.html, exec, reader)
+        const prepared = await embedWebsiteImages(html, exec, reader)
         return {
           artifactId: 'phoenix-canvas:' + String(exec.callId), title,
           html: prepared.html, imageReceipts: prepared.receipts, visualQualityVerified: false,
@@ -172,6 +178,7 @@ export function createPhoenixCanvasTool(reader?: AssetReader): ToolDefinition {
       return Promise.resolve({
         artifactId: `phoenix-canvas:${String(exec.callId)}`,
         title,
+        ...(args.receipt_id === undefined ? {} : { html }),
       })
     },
     presentCall(args) {
