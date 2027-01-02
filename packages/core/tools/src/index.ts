@@ -1629,6 +1629,10 @@ const CAPTURE_NATIVE_CANVAS_WRITE: unique symbol = Symbol('@phoenix-ai/dsh-tools
 const CONSUME_NATIVE_CANVAS_WRITE: unique symbol = Symbol('@phoenix-ai/dsh-tools.native-canvas-consume')
 
 /** Capture only a committed native write's current scheduler-owned execution.
+ * @param runtime - the executing native tool registry.
+ * @param exec - the live scheduler-owned write execution.
+ * @param path - backend-resolved committed HTML path, not reread.
+ * @param html - exact bytes of the committed native HTML result.
  * @internal
  */
 export function captureNativeCanvasWrite(runtime: ToolRuntime, exec: ToolRunContext, path: string, html: string): void {
@@ -1636,6 +1640,10 @@ export function captureNativeCanvasWrite(runtime: ToolRuntime, exec: ToolRunCont
 }
 
 /** Consume a current-turn receipt only from the real native Canvas body.
+ * @param runtime - the current native tool registry, if present.
+ * @param exec - the live scheduler-owned Canvas execution.
+ * @param id - the opaque one-use current-turn receipt.
+ * @returns exact verified HTML; throws when admission cannot be proved.
  * @internal
  */
 export function consumeNativeCanvasWrite(runtime: ToolRuntime | undefined, exec: ToolRunContext, id: string): string {
