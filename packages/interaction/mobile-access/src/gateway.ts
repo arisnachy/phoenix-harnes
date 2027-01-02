@@ -41,7 +41,7 @@ export async function route(pairs: Pairings, path: string, body: string, signatu
       return { routeAcknowledged:offer }
     }
     const result=await dispatch(input)
-    if(command.kind==='session.read'&&!input.replacing&&!command.noticesOnly&&!command.notificationsOnly&&command.notificationPreviewSeq===undefined&&
+    if(command.kind==='session.read'&&command.copyBefore===undefined&&!input.replacing&&!command.noticesOnly&&!command.notificationsOnly&&command.notificationPreviewSeq===undefined&&
       pairs.permits(input.deviceId,input.workspace,input.session,'session.read')){
       const offer=routes?.offer?.()
       if(result&&typeof result==='object'&&!Array.isArray(result)){

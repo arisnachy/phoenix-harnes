@@ -104,3 +104,31 @@ void test('legacy route offers only the public candidate to confirmed full reads
   pairs.revoke(device)
   await assert.rejects(full({ kind:'session.read' }))
 })
+
+void test('copy pages include the whole public session in order without private blocks or hidden rows', async () => {
+  const { sessionDispatch }=await import('../src/session-dispatch.ts')
+  const { createUserMessage }=await import('../../../llm/llm/src/message.ts')
+  const { parseCommand }=await import('../src/protocol.ts')
+  const events=Array.from({ length:127 },(_,i)=>({
+    seq:i+1,type:'assistant/message',surfaceOp:'append',data:{ message:{ source:{kind:'model',provider:'mock',model:'mock'},
+      content:[{type:'reasoning',text:'private'},{type:'text',text:'public-'+String(i+1)}] } },
+  }))
+  const nodes=events.map(row=>row.seq).filter(seq=>seq!==30)
+  const dispatch=sessionDispatch('private',()=>({id:'only',status:'idle',session:{surface:{nodes},events}}) as never,createUserMessage)
+  const read=(copyBefore:number,session='only')=>dispatch({
+    workspace:'private',session,command:parseCommand({kind:'session.read',copyBefore}),
+  } as never)
+  const seen:number[]=[]
+  let cursor=0
+  do {
+    const page=await read(cursor) as { copyPage:{seq:number}[];copyBefore:number }
+    assert.ok(page.copyPage.length<=25)
+    assert.doesNotMatch(JSON.stringify(page),/private/u)
+    seen.unshift(...page.copyPage.map(row=>row.seq))
+    cursor=page.copyBefore
+  }while(cursor&&seen.length<=127)
+  assert.deepEqual(seen,nodes)
+  await assert.rejects(read(0,'other'))
+  assert.throws(()=>parseCommand({kind:'session.read',copyBefore:-1}))
+  assert.throws(()=>parseCommand({kind:'session.read',copyBefore:1,notificationsOnly:true}))
+})
