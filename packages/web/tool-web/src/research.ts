@@ -5,7 +5,9 @@
  */
 import type { Context } from '@phoenix-ai/cordis'
 import { defineTool, ToolArgsError } from '@phoenix-ai/dsh-tools'
-import type { WebSearchResult, WebSearchSource } from '@phoenix-ai/dsh-web'
+import { definitionSearchCode, gatherSearchQueries, hasExplicitSearchOperators, missingSearchAnchors,
+  preciseSearchAnchors, prioritizeSearchLeads,
+  searchQueryVariants, technicalReferenceIntent, type WebSearchResult, type WebSearchSource } from '@phoenix-ai/dsh-web'
 import { assessResearchRelevance, conciseResearchQuery } from './research-relevance.ts'
 import { investigateResearch } from './research-investigate.ts'
 
@@ -235,7 +237,10 @@ export function researchQuestionForTool(question: string): string {
   ) ?? [])].slice(0, 20)
   const clinicalSubject = /(?:caso cl[ií]nico|clinical case|paciente|patient)\b[^.!?;]{0,130}/iu
     .exec(normalized)?.[0]
-  const components = [topic, clinicalSubject, ...identifiers].filter(
+  const operators = [...new Set(normalized.match(/-?\b(?:site|filetype|inurl|intitle):[^\s]+/giu) ?? [])]
+  if (operators.join(' ').length > 250)
+    throw new ToolArgsError(['search constraints exceed 250 characters; provide a focused query'])
+  const components = [...operators, topic, clinicalSubject, ...identifiers].filter(
     (value): value is string => typeof value === 'string' && value.trim().length > 0,
   )
   return [...new Set(components)].join(' ').slice(0, 500).trim()
@@ -251,11 +256,18 @@ export function researchQuestionForTool(question: string): string {
 export function planResearch(question: string, requestedDomain?: string, batch = 0): ResearchPlan {
   const q = question.trim()
   if (q.length < 3 || q.length > 500) throw new ToolArgsError(['question must contain 3–500 characters'])
-  const domain = requestedDomain === undefined || requestedDomain.trim() === ''
+  const selectedDomain = requestedDomain === undefined || requestedDomain.trim() === ''
     ? (DOMAIN_PATTERNS.find(([, pattern]) => pattern.test(q))?.[0] ?? 'general')
     : requestedDomain.trim().toLowerCase()
+  const targeted = definitionSearchCode(q) !== undefined || technicalReferenceIntent(q)
+  const domain = targeted && (requestedDomain === undefined || requestedDomain.trim() === ''
+    || selectedDomain === 'science' || selectedDomain === 'general') ? 'general' : selectedDomain
   if (!Object.hasOwn(RESEARCH_SOURCES, domain)) {
     throw new ToolArgsError([`unknown domain: ${domain}; use research_sources to inspect supported domains`])
+  }
+  if (hasExplicitSearchOperators(q)) {
+    if (batch !== 0) throw new ToolArgsError(['explicitly constrained search only has batch 0'])
+    return { question: q, domain, batch, totalBatches: 1, candidates: [], queries: [q] }
   }
   const catalogue = RESEARCH_SOURCES[domain] ?? []
   // Dengue surveillance must start with the official epidemiology portal, not
@@ -274,7 +286,9 @@ export function planResearch(question: string, requestedDomain?: string, batch =
   // General questions have no fixed institutional host: use two contrasting
   // constrained reformulations rather than returning after one bad SERP.
   if (domain === 'general' && batch === 0) {
-    broad.push(compact + ' official primary source', compact + ' recent evidence')
+    const variants = searchQueryVariants(q)
+    if (variants.length > 0) broad.push(...variants)
+    else broad.push(compact + ' official primary source', compact + ' recent evidence')
   }
   return {
     question: q, domain, batch, totalBatches, candidates,
@@ -315,6 +329,7 @@ export interface ResearchOutcome {
  * @param plan - domain-aware research plan.
  * @param maxResults - cap on retained result URLs.
  * @param signal - cancellation signal for all live provider requests.
+ * @param collectionBudgetMs - local query collection deadline, below the enclosing tool budget.
  * @returns deduplicated search leads and diagnostic status.
  */
 export async function executeResearch(
@@ -322,19 +337,22 @@ export async function executeResearch(
   plan: ResearchPlan,
   maxResults: number,
   signal: AbortSignal,
+  collectionBudgetMs = 25_000,
 ): Promise<ResearchOutcome> {
   signal.throwIfAborted()
-  const outcomes = await Promise.allSettled(plan.queries.map(async (query) => {
+  const providerBudget = Math.max(1, collectionBudgetMs - Math.min(50, Math.ceil(collectionBudgetMs * 0.05)))
+  let failedQueries: string[]
+  let successful: WebSearchResult[]
+  try {
+    const batch = await gatherSearchQueries(plan.queries, (query, workSignal) =>
+      ctx.web.search({ query, maxResults, collectionBudgetMs: providerBudget, allowQueryExpansion: false }, workSignal),
+    signal, collectionBudgetMs)
+    failedQueries = batch.failedIndices.map(index => plan.queries[index] as string)
+    successful = batch.successes.map(item => item.value)
+  } catch {
     signal.throwIfAborted()
-    return ctx.web.search({ query, maxResults }, signal)
-  }))
-  signal.throwIfAborted()
-  const failedQueries: string[] = []
-  const successful: WebSearchResult[] = []
-  for (let index = 0; index < outcomes.length; index++) {
-    const outcome = outcomes[index]
-    if (outcome?.status === 'fulfilled') successful.push(outcome.value)
-    else failedQueries.push(plan.queries[index] as string)
+    failedQueries = [...plan.queries]
+    successful = []
   }
   if (successful.length === 0) return {
     domain: plan.domain,
@@ -353,7 +371,7 @@ export async function executeResearch(
   }
   const seen = new Set<string>()
   const ranked: Array<{ source: WebSearchSource; score: number }> = []
-  let offTopicDropped = 0
+  const rejected = new Set<string>()
   const maxRanks = Math.max(0, ...successful.map(result => result.sources.length))
   // Interleave before ranking so a busy provider cannot overwhelm all other
   // institutions. Titles and snippets remain untrusted discovery metadata.
@@ -363,14 +381,18 @@ export async function executeResearch(
       if (!source) continue
       const url = canonicalUrl(source.url)
       if (!url || seen.has(url)) continue
-      seen.add(url)
       const screened = assessResearchRelevance(plan.question, { ...source, url }, plan.domain)
-      if (!screened.relevant) { offTopicDropped++; continue }
+      if (!screened.relevant) { rejected.add(url); continue }
+      seen.add(url)
+      rejected.delete(url)
       ranked.push({ source: { ...source, url }, score: screened.score })
     }
   }
   ranked.sort((a, b) => b.score - a.score)
-  const sources = ranked.slice(0, maxResults).map(row => row.source)
+  const sources = preciseSearchAnchors(plan.question).length > 0
+    ? prioritizeSearchLeads(plan.question, ranked.map(row => row.source), maxResults)
+    : ranked.slice(0, maxResults).map(row => row.source)
+  const missing = missingSearchAnchors(plan.question, sources)
   const dropped = ranked.length > sources.length
   return {
     domain: plan.domain,
@@ -378,16 +400,17 @@ export async function executeResearch(
     candidates: plan.candidates,
     batch: plan.batch,
     totalBatches: plan.totalBatches,
-    offTopicDropped,
+    offTopicDropped: rejected.size,
     sources,
     failedQueries,
     truncated: dropped || successful.some(result => result.truncated),
-    status: sources.length === 0 ? 'empty' : failedQueries.length > 0 ? 'partial' : 'ok',
+    status: sources.length === 0 ? 'empty' : failedQueries.length > 0 || missing.length > 0 ? 'partial' : 'ok',
     note: sources.length === 0
       ? 'Ningún resultado supera el filtro de tema, entidad y geografía. Reformular la consulta sin cambiar el objetivo; no citar resultados descartados.'
       : 'Resultados ordenados por pertinencia textual, aún NO contrastados con contenido original. Abrir y leer fuentes antes de citar datos; '
         + 'usar research_investigate para lectura supervisada y verificación del tema. '
-        + 'Los resultados de búsqueda son referencias, no afirmaciones científicamente autenticadas.',
+        + 'Los resultados de búsqueda son referencias, no afirmaciones científicamente autenticadas.'
+        + (missing.length > 0 ? ' Missing exact metadata for: ' + missing.join(', ') + '.' : ''),
   }
 }
 
@@ -500,7 +523,7 @@ export function applyResearchTools(ctx: Context, maxResults: number, timeoutMs: 
     isConcurrencySafe: () => true,
     async execute(args, exec) {
       const plan = planResearch(researchQuestionForTool(args.question), args.domain, args.batch ?? 0)
-      return executeResearch(ctx, plan, maxResults, exec.signal)
+      return executeResearch(ctx, plan, maxResults, exec.signal, Math.max(1, Math.floor(timeoutMs * 0.9)))
     },
   }))
 }

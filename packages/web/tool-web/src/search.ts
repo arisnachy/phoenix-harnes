@@ -8,7 +8,7 @@
 import type { Context } from '@phoenix-ai/cordis'
 import { defineTool } from '@phoenix-ai/dsh-tools'
 import type { GenericCallView, JsonValue, ToolResult, WebSearchResultView, WebSource } from '@phoenix-ai/dsh-tools'
-import type { WebSearchResult, WebSearchSource } from '@phoenix-ai/dsh-web'
+import { gatherSearchQueries, hasSearchLeadQuality, missingSearchAnchors, type WebSearchResult, type WebSearchSource } from '@phoenix-ai/dsh-web'
 import type {} from '@phoenix-ai/dsh-system-prompt'
 
 /**
@@ -90,7 +90,7 @@ export function formatSearchOutput(result: WebSearchResult): string {
   }
 
   if (result.truncated) parts.push(`(Showing the first ${result.sources.length} sources. Refine the query for more.)`)
-  parts.push('Cite the relevant URLs above as markdown links in your answer.')
+  parts.push('Cite the relevant URLs above as markdown links in your answer. Search snippets and provider answers are leads, not proof of the exact claim.')
   return parts.join('\n\n')
 }
 
@@ -219,14 +219,14 @@ export function presentSearchResult(args: WebSearchArgs, result: ToolResult): We
 /**
  * Run one or more searches through the web seam. A single query keeps the
  * provider's exact result; multiple queries run concurrently and are merged
- * into one normalized result capped at `maxResults`. A failed search aborts
- * its siblings, and this function waits for every search to settle before
- * rethrowing the first failure.
+ * into one normalized result capped at `maxResults`. Independent failures preserve successful siblings.
+ * Cancellation remains authoritative; a local collection deadline permits partial delivery.
  *
  * @param ctx - context whose `web` service performs the searches.
  * @param queries - validated non-empty queries.
  * @param maxResults - the deployment's source cap for the combined result.
  * @param signal - cancellation signal forwarded to every search.
+ * @param collectionBudgetMs - local deadline reserving time before the outer tool timeout.
  * @returns the combined search result.
  */
 async function runSearchQueries(
@@ -234,26 +234,26 @@ async function runSearchQueries(
   queries: string[],
   maxResults: number,
   signal: AbortSignal,
+  collectionBudgetMs: number,
 ): Promise<WebSearchResult> {
+  const providerBudget = Math.max(1, collectionBudgetMs - Math.min(50, Math.ceil(collectionBudgetMs * 0.05)))
+  const batch = await gatherSearchQueries(
+    queries, (query, workSignal) => ctx.web.search({ query, maxResults, collectionBudgetMs: providerBudget,
+      allowQueryExpansion: queries.length === 1 }, workSignal),
+    signal, collectionBudgetMs,
+  )
   if (queries.length === 1) {
-    return ctx.web.search({ query: queries[0] as string, maxResults }, signal)
+    const single = batch.successes[0]
+    if (single === undefined) throw new Error('No completed search query.')
+    return single.value
   }
-  const controller = new AbortController()
-  const batchSignal = AbortSignal.any([signal, controller.signal])
-  let firstFailure: { error: unknown } | undefined
-  const results: WebSearchResult[] = []
-  const searches = queries.map(async (query, index) => {
-    try {
-      results[index] = await ctx.web.search({ query, maxResults }, batchSignal)
-    } catch (error) {
-      if (firstFailure === undefined) firstFailure = { error }
-      controller.abort(error)
-      throw error
-    }
-  })
-  await Promise.allSettled(searches)
-  if (firstFailure !== undefined) throw firstFailure.error
-  return mergeSearchResults(queries, results, maxResults)
+  const merged = mergeSearchResults(
+    batch.successes.map(item => queries[item.index] as string), batch.successes.map(item => item.value), maxResults,
+  )
+  if (batch.failedIndices.length === 0) return merged
+  const gap = 'Some search queries failed; successful sources remain discovery leads only: '
+    + batch.failedIndices.map(index => queries[index]).join('; ')
+  return { ...merged, content: [merged.content, gap].filter(Boolean).join('\n\n') }
 }
 
 /** Merge per-query results into one deduplicated, round-robin, capped result. */
@@ -355,7 +355,13 @@ export function applyWebSearchTool(
           truncated: { type: 'boolean', required: true },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: formatSearchOutput(value) }],
+      render: (args, value) => {
+        const weak = value.sources.length > 0 && !args.queries.every(query => hasSearchLeadQuality(query, value.sources))
+        const missing = [...new Set(args.queries.flatMap(query => missingSearchAnchors(query, value.sources)))]
+        return [{ type: 'text', text: formatSearchOutput(value) + (weak
+          ? '\n\nDiscovery coverage is partial or unconfirmed. Inspect the actual documents or refine the query; do not cite a wrong entity.'
+          : '') + (missing.length > 0 ? '\nMissing exact metadata for: ' + missing.join(', ') : '') }]
+      },
       presentationMeta: (_args, value) => searchMetaFromValue(value),
     },
     timeoutMs,
@@ -363,7 +369,7 @@ export function applyWebSearchTool(
     isConcurrencySafe: () => true,
     async execute(args, exec) {
       const queries = parseSearchArgs(args, maxQueries)
-      const result = await runSearchQueries(ctx, queries, maxResults, exec.signal)
+      const result = await runSearchQueries(ctx, queries, maxResults, exec.signal, Math.max(1, Math.floor(timeoutMs * 0.9)))
       return {
         ...result.content !== undefined ? { content: result.content } : {},
         sources: result.sources.map(projectSource),

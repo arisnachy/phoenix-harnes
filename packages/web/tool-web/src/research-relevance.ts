@@ -2,7 +2,7 @@
  * Shared topic and geography screening for PHOENIX research, regardless of subject.
  * Deterministic evidence triage: this is NOT factual verification or a model answer.
  */
-import type { WebSearchSource } from '@phoenix-ai/dsh-web'
+import { definitionSearchCode, preciseSearchAnchors, selectSearchLeads, type WebSearchSource } from '@phoenix-ai/dsh-web'
 
 const STOP = new Set((
   'que cual cuales como cuando donde quien quienes porque sobre entre para desde hasta antes despues'
@@ -59,7 +59,8 @@ export function conciseResearchQuery(question: string): string {
   const years = [...question.matchAll(/\b(?:19|20)\d{2}\b/gu)].map(match => match[0]).slice(0, 2)
   const location = detectGeography(question)
   const named = /\b[A-ZÁÉÍÓÚ][\p{L}-]{2,}\s+(?:II|III|IV|VI|VII|VIII|IX|X)\b/u.exec(question)
-  const words = [...(named ? ['"' + named[0] + '"'] : []), ...terms.slice(0, 7), ...years]
+  const anchors = preciseSearchAnchors(question).map(anchor => '"' + anchor + '"')
+  const words = [...anchors, ...(named ? ['"' + named[0] + '"'] : []), ...terms.slice(0, 7), ...years]
   const result = [...new Set([...words, ...(location ? [location.preferred] : [])])].join(' ').trim()
   return result || question.trim().slice(0, 180)
 }
@@ -122,7 +123,10 @@ export function assessResearchRelevance(question: string, source: WebSearchSourc
   if (/(?:captcha|just a moment|verify you are human|unusual traffic|access denied|robot check|challenge-platform|cf-chl)/iu.test(raw))
     return { relevant: false, score: 0, reason: 'blocked_page' }
   const haystack = normalizeResearchText(raw)
-  const named = phraseAnchor(question)
+  const precision = preciseSearchAnchors(question)
+  if (precision.length > 0 && selectSearchLeads(question, [source]).length === 0)
+    return { relevant: false, score: 0, reason: 'wrong_entity' }
+  const named = precision.length === 0 ? phraseAnchor(question) : undefined
   if (named && !aliasesForPhrase(named).some(alias => (' ' + haystack + ' ').includes(' ' + alias + ' ')))
     return { relevant: false, score: 0, reason: 'wrong_entity' }
   const geo = detectGeography(question)
@@ -145,13 +149,60 @@ export function assessResearchRelevance(question: string, source: WebSearchSourc
       : (' ' + haystack + ' ').includes(' ' + token + ' '))
       || (synonyms[token] ?? []).some(alias => haystack.includes(alias))).length
   const required = focus.length === 0 ? 0 : focus.length >= 3 ? 2 : 1
-  if (supported < required && !named) return { relevant: false, score: 0, reason: 'off_topic' }
+  if (supported < required && !named && precision.length === 0) return { relevant: false, score: 0, reason: 'off_topic' }
   // If no topical words exist, we cannot establish match from a URL-only result.
-  if (supported === 0 && !named) return { relevant: false, score: 0, reason: 'off_topic' }
+  if (supported === 0 && !named && precision.length === 0) return { relevant: false, score: 0, reason: 'off_topic' }
   const authority = /(?:^|\.)(?:gov|gov\.do|gob\.do|edu|int)$/u.test(url.hostname)
     || (domain === 'public_health' && /(?:^|\.)(?:paho\.org|who\.int)$/u.test(url.hostname))
-  return { relevant: true, score: Math.min(100, supported * 12 + (named ? 20 : 0) + (geo ? 12 : 0) + (authority ? 10 : 0)), reason: 'matched' }
+  return { relevant: true, score: Math.min(100, supported * 12 + (named || precision.length > 0 ? 20 : 0) + (geo ? 12 : 0) + (authority ? 10 : 0)), reason: 'matched' }
 }
+
+const READ_INTENT_WORDS = new Set((
+  'please favor por dime tell find busca buscar consulta consultar verify verifica comprobar check compare comparar '
+  + 'necesito quiero detalles detallado complete completo info explicame explain me document documento fuente source '
+  + 'doi citation cita referencia reference se saber whether si review revisa investigar research exact exacto model modelo device dispositivo'
+).split(/\s+/u))
+
+const READ_CONTEXT_ALIASES: Record<string, readonly string[]> = {
+  ficha: ['datasheet', 'data sheet', 'technical specifications', 'technical data'],
+  tecnica: ['technical', 'datasheet', 'technical specifications'],
+  datasheet: ['data sheet', 'technical data', 'technical specification', 'technical specifications', 'operating voltage',
+    'especificaciones tecnicas', 'ficha tecnica'],
+  specification: ['specifications', 'especificacion', 'especificaciones', 'datos tecnicos'],
+  specifications: ['specification', 'especificacion', 'especificaciones', 'datos tecnicos'],
+  especificaciones: ['specification', 'specifications', 'datasheet'],
+  manual: ['instructions', 'instrucciones', 'user guide', 'guia de usuario', 'operating instructions'],
+  compatibility: ['compatible', 'compatibilidad', 'supported', 'supports', 'requirements', 'requisitos'],
+  compatibilidad: ['compatible', 'compatibility', 'supported', 'supports', 'requirements', 'requisitos'],
+  lanzamiento: ['launch'], lanzara: ['launch'], launch: ['lanzamiento', 'lanzar', 'lanzara'],
+  mision: ['mission'], mission: ['mision'], calendario: ['schedule'], schedule: ['calendario', 'cronograma'],
+}
+
+/**
+ * A discovered precise identity is not enough to classify a fetched excerpt
+ * as relevant when the request asks for a particular topic about that identity.
+ * This check uses only literal body text and ordinary cross-language topic
+ * terms; it does not verify a factual claim or demand both entities in one
+ * comparison source.
+ * @param question - Original research objective.
+ * @param excerpt - Bounded literal rendered body window.
+ * @returns Whether the particular requested context appears in that window.
+ */
+export function hasResearchReadContext(question: string, excerpt: string): boolean {
+  const anchors = preciseSearchAnchors(question)
+  if (anchors.length === 0 || definitionSearchCode(question) !== undefined) return true
+  let residual = normalizeResearchText(question)
+  for (const anchor of anchors) residual = residual.replaceAll(normalizeResearchText(anchor), ' ')
+  const allTerms = researchFocus(residual).filter(term => !READ_INTENT_WORDS.has(term))
+  const documentTerms = allTerms.filter(term =>
+    /^(?:datasheet|ficha|specifications?|especificaciones?|manual|compatibility|compatibilidad)$/u.test(term))
+  const terms = documentTerms.length > 0 ? documentTerms : allTerms
+  if (terms.length === 0) return true
+  const body = ' ' + normalizeResearchText(excerpt) + ' '
+  return terms.some(term => body.includes(' ' + term + ' ')
+    || (READ_CONTEXT_ALIASES[term] ?? []).some(alias => body.includes(' ' + alias + ' ')))
+}
+
 
 /**
  * Detect anti-bot challenge HTML rather than pretending it contains evidence.

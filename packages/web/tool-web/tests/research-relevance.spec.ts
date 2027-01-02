@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  assessResearchRelevance, conciseResearchQuery, isBlockedResearchBody, normalizeResearchText,
+  assessResearchRelevance, conciseResearchQuery, hasResearchReadContext, isBlockedResearchBody, normalizeResearchText,
   readableResearchExcerpt, researchFocus,
 } from '../src/research-relevance.ts'
 
@@ -67,4 +67,26 @@ describe('offline research relevance', () => {
     expect(readableResearchExcerpt('<literal> report ', 'text', 9)).toBe('<literal>')
     expect(readableResearchExcerpt('&unknown; &LT; &quot;', 'html')).toBe('&unknown; < "')
   })
+})
+
+describe('precise universal research identifiers', () => {
+  it('keeps identifiers beyond the ordinary keyword cap and rejects wrong revision siblings', () => {
+    const question = 'por favor necesito los detalles completos de especificaciones y compatibilidad técnica de ABC-123-X v2.1'
+    expect(conciseResearchQuery(question)).toContain('"ABC-123-X"')
+    expect(conciseResearchQuery(question)).toContain('"v2.1"')
+    expect(assessResearchRelevance(question, { url: 'https://example.test/spec', title: 'ABC-123-Y v2.1 ficha técnica' }))
+      .toMatchObject({ relevant: false, reason: 'wrong_entity' })
+    expect(assessResearchRelevance(question, { url: 'https://example.test/spec', title: 'ABC-123-X v2.1 ficha técnica' }))
+      .toMatchObject({ relevant: true })
+  })
+})
+it('screens short-code definition metadata and rejects incidental code in URL path', () => {
+  const query = 'significado de RD'
+  expect(assessResearchRelevance(query, { url: 'https://social.test/rd/login', title: 'Social web login' }).relevant).toBe(false)
+  expect(assessResearchRelevance(query, { url: 'https://dictionary.test/entry', title: 'RD: significado de una abreviatura' }).relevant).toBe(true)
+})
+it('requires technical topic qualifiers, not just a precise identity in downloaded text', () => {
+  expect(hasResearchReadContext('find technical datasheet for ABC-123-X', 'ABC-123-X appears in technical stock photos')).toBe(false)
+  expect(hasResearchReadContext('find technical datasheet for ABC-123-X', 'ABC-123-X operating voltage and technical specifications')).toBe(true)
+  expect(hasResearchReadContext('compare Orion II and Atlas III mission specifications', 'Atlas III mission specifications were reported')).toBe(true)
 })

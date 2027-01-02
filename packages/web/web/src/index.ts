@@ -15,8 +15,15 @@ import type {
   WebSearchProvider,
   WebSearchRequest,
   WebSearchResult,
+  WebSearchSource,
 } from './types.ts'
 import { WebError } from './types.ts'
+import { awaitSearchWork, hasSearchLeadQuality, missingSearchAnchors, preciseSearchAnchors,
+  prioritizeSearchLeads, selectSearchLeads } from './search-quality.ts'
+
+export { awaitSearchWork, definitionSearchCode, gatherSearchQueries, hasExplicitSearchOperators,
+  hasSearchLeadQuality, missingSearchAnchors, preciseSearchAnchors,
+  prioritizeSearchLeads, searchQueryVariants, selectSearchLeads, technicalReferenceIntent } from './search-quality.ts'
 
 export {
   WebError,
@@ -144,22 +151,81 @@ export class WebRuntime extends Service {
    */
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     const providers = resolveSearchProviders(this.searchProviders, this.searchProviderId, this.searchFallbackProviderIds)
-    let lastRecoverable: unknown
-    for (const provider of providers) {
-      if (signal?.aborted === true) throw signal.reason ?? new WebError('web search was aborted', 'WEB_SEARCH_ABORTED')
-      try {
-        const result = await provider.search(request, signal)
-        return capSources(result, request.maxResults)
-      } catch (error) {
-        if (!isRecoverableSearchError(error)) throw error
-        lastRecoverable = error
+    const budgetMs = Math.min(120_000, request.collectionBudgetMs ?? 30_000)
+    if (!Number.isFinite(budgetMs) || budgetMs <= 0)
+      throw new WebError('invalid search collection budget', 'WEB_PROVIDER_TIMEOUT')
+    const end = performance.now() + budgetMs
+    const local = new AbortController()
+    const workSignal = signal === undefined ? local.signal : AbortSignal.any([signal, local.signal])
+    const timeoutError = new WebError('search collection budget exhausted', 'WEB_PROVIDER_TIMEOUT')
+    const timer = setTimeout(() => { local.abort(timeoutError) }, budgetMs)
+    try {
+      let lastRecoverable: unknown
+      let weakResult: WebSearchResult | undefined
+      const exact = preciseSearchAnchors(request.query).length > 0
+      let anchored: WebSearchSource[] = []
+      let anchoredTruncated = false
+      for (const provider of providers) {
+        if (signal?.aborted === true) throw signal.reason ?? new WebError('web search was aborted', 'WEB_SEARCH_ABORTED')
+        const remaining = Math.floor(end - performance.now())
+        if (remaining <= 0 || local.signal.aborted) { lastRecoverable = timeoutError; break }
+        try {
+          // Give cooperative providers a small margin to return their own partial
+          // discovery before the enclosing service aborts an outstanding transport.
+          const providerBudget = Math.max(1, remaining - Math.min(25, Math.ceil(remaining * 0.05)))
+          const result = await awaitSearchWork(workSignal, () =>
+            provider.search({ ...request, collectionBudgetMs: providerBudget }, workSignal))
+          signal?.throwIfAborted()
+          if (exact) {
+            const matched = selectSearchLeads(request.query, result.sources)
+            const priorCount = anchored.length
+            const combined = [...anchored, ...prioritizeSearchLeads(request.query, matched, 64)]
+            anchored = prioritizeSearchLeads(request.query, combined, 64)
+            anchoredTruncated ||= result.truncated || combined.length > 64 || matched.length > 64
+            const selected = prioritizeSearchLeads(request.query, anchored, request.maxResults ?? 64)
+            if (hasSearchLeadQuality(request.query, selected)) {
+              return { sources: selected, truncated: anchoredTruncated || anchored.length > selected.length,
+                ...(priorCount === 0 && selected.length === result.sources.length && result.content !== undefined
+                  ? { content: result.content + '\n\nProvider answer is unverified; selected URLs are discovery leads, not established facts.' } : {}) }
+            }
+          } else if (hasSearchLeadQuality(request.query, result.sources)) {
+            return capSources(result, request.maxResults)
+          }
+          if (weakResult === undefined || (weakResult.sources.length === 0 && result.sources.length > 0)) weakResult = result
+        } catch (error) {
+          signal?.throwIfAborted()
+          if (local.signal.aborted) { lastRecoverable = timeoutError; break }
+          if (!isRecoverableSearchError(error)) throw error
+          lastRecoverable = error
+        }
       }
-    }
-    throw new WebError(
-      `all configured web search providers failed recoverably: ${providers.map(provider => provider.id).join(', ')}`,
-      'WEB_PROVIDER_FALLBACK_EXHAUSTED',
-      { cause: lastRecoverable },
-    )
+      signal?.throwIfAborted()
+      if (anchored.length > 0) {
+        const selected = prioritizeSearchLeads(request.query, anchored, request.maxResults ?? 64)
+        return {
+          sources: selected, truncated: anchoredTruncated || anchored.length > selected.length,
+          content: 'Partial discovery. Missing exact metadata for: '
+            + missingSearchAnchors(request.query, selected).join(', ') + '. Sources are discovery leads only.',
+        }
+      }
+      if (weakResult !== undefined && exact) return {
+        sources: [], truncated: false,
+        content: 'No matching exact entity was found. Missing exact metadata for: '
+          + preciseSearchAnchors(request.query).join(', ') + '. No evidence was established.',
+      }
+      if (weakResult !== undefined) {
+        const notice = 'Discovery metadata is unconfirmed; inspect relevant original documents.'
+        const body = weakResult.content || (weakResult.sources.length === 0 ? 'No results found.' : undefined)
+        return capSources({ ...weakResult,
+          content: body === notice ? notice : [body, notice].filter(Boolean).join('\n\n'),
+        }, request.maxResults)
+      }
+      throw new WebError(
+        `all configured web search providers failed recoverably: ${providers.map(provider => provider.id).join(', ')}`,
+        'WEB_PROVIDER_FALLBACK_EXHAUSTED',
+        { cause: lastRecoverable },
+      )
+    } finally { clearTimeout(timer) }
   }
 
   /**

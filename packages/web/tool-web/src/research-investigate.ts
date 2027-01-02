@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { buildExpertResearchContract, type ExpertResearchContract } from './expert-research.ts'
 import type { Context } from '@phoenix-ai/cordis'
 import type { ResearchOutcome, ResearchPlan } from './research.ts'
-import { assessResearchRelevance, isBlockedResearchBody, normalizeResearchText,
+import { assessResearchRelevance, hasResearchReadContext, isBlockedResearchBody, normalizeResearchText,
   readableResearchExcerpt, researchFocus } from './research-relevance.ts'
 
 /** Dependency-injected planner keeps execution independent from tool registration. */
@@ -94,24 +94,39 @@ function sourceKey(url: string): string {
   try { const parsed = new URL(url); parsed.hash = ''; return parsed.toString() }
   catch { return url }
 }
-function relevantExcerpt(content: string, question: string): string {
+function relevantExcerpt(content: string, question: string, url: string): string {
   const terms = researchFocus(question).slice(0, 8)
-  let bestStart = 0
+  let best = content.slice(0, 1450)
   let bestScore = -1
-  // Compare bounded raw-text windows, not offsets in a normalized string:
-  // accent removal and HTML entity decoding change character positions.
+  // Inspect overlapping literal windows across the bounded readable text.
+  // The original path and search metadata cannot certify a body match.
+  // Favor a window that actually contains a relevant identity and geography;
+  // never infer relevance from preceding/following generic words alone.
   for (let start = 0; start < content.length; start += 700) {
-    const text = normalizeResearchText(content.slice(start, start + 1450))
+    const window = content.slice(start, start + 1450)
+    if (!hasReadableSubject(question, url, window)) continue
+    const text = normalizeResearchText(window)
     const found = terms.filter(term => text.includes(term))
     const score = found.length * 10
       + found.reduce((sum, term) => sum + Math.min(5, text.split(term).length - 1), 0)
     if (score > bestScore) {
       bestScore = score
-      const first = Math.min(text.length, ...found.map(term => text.indexOf(term)).filter(index => index >= 0))
-      bestStart = Math.max(0, start + first - 70)
+      best = window
     }
   }
-  return content.slice(bestStart, bestStart + 1450)
+  // Prefer a literal short quote from inside the winning window. A window
+  // may start with navigation even though its later text contains the topic.
+  // Score overlapping raw slices, never use normalized string offsets.
+  let quoteStart = 0
+  let quoteScore = -1
+  for (let start = 0; start < best.length; start += 120) {
+    const quote = best.slice(start, start + 280)
+    if (!hasReadableSubject(question, url, quote)) continue
+    const text = normalizeResearchText(quote)
+    const score = terms.filter(term => text.includes(term)).length
+    if (score > quoteScore) { quoteScore = score; quoteStart = start }
+  }
+  return best.slice(quoteStart)
 }
 function sourceOwner(url: string): string {
   const host = new URL(url).hostname.toLowerCase().replace(/^www\./u, '')
@@ -126,6 +141,7 @@ function hasReadableSubject(question: string, url: string, excerpt: string): boo
   // The URL path may contain the keyword even when the actual page is irrelevant.
   // Validate against the READ body, using only the origin for the geography TLD.
   return assessResearchRelevance(question, { url: new URL('/', url).toString(), snippet: excerpt }, 'general').relevant
+    && hasResearchReadContext(question, excerpt)
 }
 
 /**
@@ -178,15 +194,15 @@ async function readLead(
       return { ...source, status: 'challenge', httpStatus: result.statusCode, accessedAt,
         detail: 'HTML challenge or CAPTCHA despite HTTP success; not evidence.' }
     }
-    const content = readableResearchExcerpt(result.body.content, result.body.kind, 18_000)
+    const content = readableResearchExcerpt(result.body.content, result.body.kind, 48_000)
     if (content.length < 100) {
       return { ...source, status: 'unavailable', httpStatus: result.statusCode, accessedAt,
         detail: 'Content was too short to substantiate research claims.' }
     }
-    const excerpt = relevantExcerpt(content, question)
+    const excerpt = relevantExcerpt(content, question, result.url)
     if (!hasReadableSubject(question, result.url, excerpt)) {
       return { ...source, status: 'read_off_topic', httpStatus: result.statusCode, accessedAt,
-        detail: 'The retrieved text does not establish topical relevance; discarded from evidence.' }
+        detail: 'The retrieved text does not establish the requested identity and topic in context; discarded from evidence.' }
     }
     return { ...source, status: 'read_relevant', httpStatus: result.statusCode, accessedAt,
       excerpt, quote: excerpt.slice(0, 280), evidenceOwner: sourceOwner(result.url),

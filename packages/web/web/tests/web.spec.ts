@@ -45,7 +45,7 @@ describe('WebRuntime registration', () => {
     const { web } = await mountWeb()
 
     const dispose = web.registerSearchProvider(makeSearchProvider('exa', available, () => Promise.resolve(searchResult('exa'))))
-    await expect(web.search({ query: 'q' })).resolves.toMatchObject({ content: 'exa' })
+    await expect(web.search({ query: 'q' })).resolves.toMatchObject({ content: 'exa\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.' })
 
     dispose()
     await expect(web.search({ query: 'q' })).rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_UNAVAILABLE' }))
@@ -69,7 +69,7 @@ describe('WebRuntime registration', () => {
     const fiber = await ctx.plugin(Object.assign((inner: Context) => {
       inner.web.registerSearchProvider(makeSearchProvider('exa', available, () => Promise.resolve(searchResult('exa'))))
     }, { inject: ['web'] }))
-    await expect(web.search({ query: 'q' })).resolves.toMatchObject({ content: 'exa' })
+    await expect(web.search({ query: 'q' })).resolves.toMatchObject({ content: 'exa\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.' })
     await fiber.dispose()
     await expect(web.search({ query: 'q' })).rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_UNAVAILABLE' }))
   })
@@ -110,7 +110,7 @@ describe('WebRuntime execution resolution', () => {
     const { web } = await mountWeb({ searchProvider: 'perplexity' })
     web.registerSearchProvider(makeSearchProvider('exa', available, () => Promise.resolve(searchResult('exa'))))
     web.registerSearchProvider(makeSearchProvider('perplexity', available, () => Promise.resolve(searchResult('perplexity'))))
-    await expect(web.search({ query: 'q' })).resolves.toMatchObject({ content: 'perplexity' })
+    await expect(web.search({ query: 'q' })).resolves.toMatchObject({ content: 'perplexity\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.' })
   })
 
   it('falls back to the configured free provider after a recoverable primary failure', async () => {
@@ -119,26 +119,28 @@ describe('WebRuntime execution resolution', () => {
       throw new Error('Error: This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, but can only afford 1185.')
     }))
     web.registerSearchProvider(makeSearchProvider('browser', available, () => Promise.resolve(searchResult('browser'))))
-    await expect(web.search({ query: 'q' })).resolves.toMatchObject({ content: 'browser' })
+    const fallback = await web.search({ query: 'q' })
+    expect(fallback.content).toContain('browser')
+    expect(fallback.content).toContain('unconfirmed')
   })
 
   it('ignores unusable providers when auto-selecting', async () => {
     const { web } = await mountWeb()
     web.registerSearchProvider(makeSearchProvider('exa', available, () => Promise.resolve(searchResult('exa'))))
     web.registerSearchProvider(makeSearchProvider('perplexity', unavailable, () => Promise.resolve(searchResult('perplexity'))))
-    await expect(web.search({ query: 'q' })).resolves.toMatchObject({ content: 'exa' })
+    await expect(web.search({ query: 'q' })).resolves.toMatchObject({ content: 'exa\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.' })
   })
 
   it('does not let registration order change auto-selection', async () => {
     const a = await mountWeb()
     a.web.registerSearchProvider(makeSearchProvider('exa', unavailable, () => Promise.resolve(searchResult('exa'))))
     a.web.registerSearchProvider(makeSearchProvider('perplexity', available, () => Promise.resolve(searchResult('perplexity'))))
-    await expect(a.web.search({ query: 'q' })).resolves.toMatchObject({ content: 'perplexity' })
+    await expect(a.web.search({ query: 'q' })).resolves.toMatchObject({ content: 'perplexity\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.' })
 
     const b = await mountWeb()
     b.web.registerSearchProvider(makeSearchProvider('perplexity', available, () => Promise.resolve(searchResult('perplexity'))))
     b.web.registerSearchProvider(makeSearchProvider('exa', unavailable, () => Promise.resolve(searchResult('exa'))))
-    await expect(b.web.search({ query: 'q' })).resolves.toMatchObject({ content: 'perplexity' })
+    await expect(b.web.search({ query: 'q' })).resolves.toMatchObject({ content: 'perplexity\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.' })
   })
 
   it('runs the selected provider and returns its result', async () => {
@@ -147,7 +149,7 @@ describe('WebRuntime execution resolution', () => {
       searchResult('exa', { content: 'answer', sources: [{ url: 'https://a' }] }),
     )))
     const result = await web.search({ query: 'q' })
-    expect(result.content).toBe('answer')
+    expect(result.content).toBe('answer\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.')
     expect(result.sources).toEqual([{ url: 'https://a' }])
   })
 
@@ -161,7 +163,11 @@ describe('WebRuntime execution resolution', () => {
     })
     const controller = new AbortController()
     await web.search({ query: 'q' }, controller.signal)
-    expect(seen[0]).toBe(controller.signal)
+    expect(seen[0]).toBeInstanceOf(AbortSignal)
+    expect(seen[0]).not.toBe(controller.signal)
+    const reason = new Error('Fixture caller stop')
+    controller.abort(reason)
+    expect(seen[0]?.reason).toBe(reason)
   })
 })
 
@@ -221,4 +227,104 @@ describe('WebError', () => {
     expect(error.code).toBe('WEB_INVALID_URL')
     expect(error.name).toBe('WebError')
   })
+})
+
+it('tries only explicitly configured fallback providers after low-quality primary discovery', async () => {
+  const { web } = await mountWeb({ searchProvider: 'primary', searchFallbackProviders: ['alternate'] })
+  const seen: string[] = []
+  const add = (id: string, title: string) => web.registerSearchProvider(makeSearchProvider(id, available, async () => {
+    seen.push(id)
+    return { sources: [{ title, url: 'https://' + id + '.test/doc.pdf' }], truncated: false }
+  }))
+  add('primary', 'ABC-123-Y datasheet')
+  add('alternate', 'ABC-123-X datasheet')
+  add('not-configured', 'ABC-123-X datasheet')
+  await expect(web.search({ query: 'ABC-123-X datasheet' })).resolves.toEqual({
+    sources: [{ title: 'ABC-123-X datasheet', url: 'https://alternate.test/doc.pdf' }], truncated: false,
+  })
+  expect(seen).toEqual(['primary', 'alternate'])
+})
+it('retains precise lead from primary when configured alternate supplies another entity', async () => {
+  const { web } = await mountWeb({ searchProvider: 'primary', searchFallbackProviders: ['alternate'] })
+  web.registerSearchProvider(makeSearchProvider('primary', available, async () => ({
+    sources: [{ url: 'https://one.test/doc', title: 'ABC-123-X manual' }], truncated: false,
+  })))
+  web.registerSearchProvider(makeSearchProvider('alternate', available, async () => ({
+    sources: [{ url: 'https://two.test/doc', title: 'DEF-456-Z manual' }], truncated: false,
+  })))
+  const result = await web.search({ query: 'ABC-123-X and DEF-456-Z', maxResults: 2 })
+  expect(result.sources.map(source => source.url)).toEqual(['https://one.test/doc', 'https://two.test/doc'])
+  const capped = await web.search({ query: 'ABC-123-X and DEF-456-Z', maxResults: 1 })
+  expect(capped.sources).toHaveLength(1)
+  expect(capped.content).toContain('Missing exact metadata for: DEF-456-Z')
+  expect(capped.truncated).toBe(true)
+})
+
+it('does not return a partial result after user cancellation during the alternate route', async () => {
+  const { web } = await mountWeb({ searchProvider: 'primary', searchFallbackProviders: ['alternate'] })
+  const controller = new AbortController()
+  const stop = new Error('Fixture user cancellation')
+  web.registerSearchProvider(makeSearchProvider('primary', available, async () => ({
+    sources: [{ url: 'https://one.test/doc', title: 'ABC-123-X manual' }], truncated: false,
+  })))
+  web.registerSearchProvider(makeSearchProvider('alternate', available, async () => {
+    controller.abort(stop)
+    return { sources: [{ url: 'https://two.test/doc', title: 'DEF-456-Z manual' }], truncated: false }
+  }))
+  await expect(web.search({ query: 'ABC-123-X and DEF-456-Z' }, controller.signal)).rejects.toBe(stop)
+})
+it('does not return a wrong precise sibling or its provider answer after all routes', async () => {
+  const { web } = await mountWeb({ searchProvider: 'primary', searchFallbackProviders: ['alternate'] })
+  for (const id of ['primary', 'alternate']) web.registerSearchProvider(makeSearchProvider(id, available, async () => ({
+    content: 'WRONG SIBLING CLAIM',
+    sources: [{ title: 'ABC-123-Y manual', url: 'https://' + id + '.test/wrong' }], truncated: false,
+  })))
+  const result = await web.search({ query: 'ABC-123-X manual' })
+  expect(result.sources).toEqual([])
+  expect(result.content).toContain('Missing exact metadata for: ABC-123-X')
+  expect(result.content).not.toContain('WRONG SIBLING CLAIM')
+})
+
+it('retains completed precise leads on the service deadline and never starts a third route after expiry', async () => {
+  const { web } = await mountWeb({ searchProvider: 'primary', searchFallbackProviders: ['alternate', 'third'] })
+  const seen: string[] = []
+  web.registerSearchProvider(makeSearchProvider('primary', available, async () => {
+    seen.push('primary')
+    return { sources: [{ title: 'ABC-123-X guide', url: 'https://one.test/doc' }], truncated: false }
+  }))
+  web.registerSearchProvider(makeSearchProvider('alternate', available, async () => {
+    seen.push('alternate')
+    return new Promise(() => {})
+  }))
+  web.registerSearchProvider(makeSearchProvider('third', available, async () => {
+    seen.push('third')
+    return { sources: [], truncated: false }
+  }))
+  const result = await web.search({ query: 'ABC-123-X and DEF-456-Z', collectionBudgetMs: 100 })
+  expect(seen).toEqual(['primary', 'alternate'])
+  expect(result.sources).toHaveLength(1)
+  expect(result.content).toContain('Missing exact metadata for: DEF-456-Z')
+})
+it('sole generic provider preserves weak discovery without calling it a verified answer', async () => {
+  const { web } = await mountWeb({ searchProvider: 'primary' })
+  web.registerSearchProvider(makeSearchProvider('primary', available, async () => ({
+    sources: [{ url: 'https://news.test/story', title: 'Political news' }],
+    content: 'Potential but unsupported provider answer', truncated: false,
+  })))
+  const result = await web.search({ query: 'orchid cultivation' })
+  expect(result.sources).toEqual([{ url: 'https://news.test/story', title: 'Political news' }])
+  expect(result.content).toContain('Potential but unsupported provider answer')
+  expect(result.content).toContain('unconfirmed')
+})
+
+it('retains an exact provider answer only as unverified discovery commentary', async () => {
+  const { web } = await mountWeb({ searchProvider: 'primary' })
+  web.registerSearchProvider(makeSearchProvider('primary', available, async () => ({
+    sources: [{ url: 'https://one.test/manual', title: 'ABC-123-X manual' }],
+    content: 'Provider says unsupported performance claim', truncated: false,
+  })))
+  const result = await web.search({ query: 'ABC-123-X manual' })
+  expect(result.sources).toEqual([{ url: 'https://one.test/manual', title: 'ABC-123-X manual' }])
+  expect(result.content).toContain('Provider says unsupported performance claim')
+  expect(result.content).toContain('unverified')
 })

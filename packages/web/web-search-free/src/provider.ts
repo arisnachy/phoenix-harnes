@@ -1,5 +1,7 @@
 /** Free-first source discovery. Engines may block automated search; never evade challenges. */
-import { WebError, type WebSearchProvider, type WebSearchRequest, type WebSearchResult, type WebSearchSource } from '@phoenix-ai/dsh-web'
+import { WebError, awaitSearchWork, hasSearchLeadQuality, missingSearchAnchors, preciseSearchAnchors,
+  prioritizeSearchLeads, searchQueryVariants, selectSearchLeads, type WebSearchProvider, type WebSearchRequest,
+  type WebSearchResult, type WebSearchSource } from '@phoenix-ai/dsh-web'
 
 /** Public HTML search engine supported by the keyless provider. */
 export type FreeSearchEngine = 'bing' | 'duckduckgo' | 'wikipedia'
@@ -18,6 +20,9 @@ type SearchHit = WebSearchSource & { readonly title: string }
 const DEFAULT_ENGINES: readonly FreeSearchEngine[] = ['bing', 'duckduckgo', 'wikipedia']
 const PHOENIX_USER_AGENT = 'PHOENIX-ResearchBot/1.0 (+https://github.com/arisnachy/phoenix-harnes)'
 const DEFAULT_TIMEOUT_MS = 8_000
+const MAX_ENGINE_BYTES = 2 * 1024 * 1024
+const MAX_ENGINE_CHUNKS = 8192
+type EngineResponse = { status: number; text: string }
 
 /** Stable provider id used by `ctx.web`. */
 export const FREE_SEARCH_PROVIDER_ID = 'free-html'
@@ -32,39 +37,51 @@ export class FreeSearchProvider implements WebSearchProvider {
   private readonly queryCache = new Map<string, { expires: number; result: WebSearchResult }>()
 
   constructor(options: FreeSearchProviderOptions = {}) {
-    this.engines = options.engines ?? DEFAULT_ENGINES
+    this.engines = [...new Set(options.engines ?? DEFAULT_ENGINES)].slice(0, DEFAULT_ENGINES.length)
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
     this.fetcher = options.fetcher ?? ((input, init) => fetch(input, init))
   }
 
   available(): boolean {
-    return this.engines.length > 0 && this.timeoutMs > 0
+    return this.engines.length > 0 && Number.isFinite(this.timeoutMs) && this.timeoutMs > 0
   }
 
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
     if (!this.available()) throw new WebError('no free search engine is configured', 'WEB_PROVIDER_UNAVAILABLE')
     if (signal?.aborted === true) throw signal.reason ?? new WebError('web search was aborted', 'WEB_SEARCH_ABORTED')
-    const cacheKey = JSON.stringify([request.query, request.maxResults])
+    const cacheKey = JSON.stringify([request.query, request.maxResults, request.allowQueryExpansion !== false])
     const cached = this.queryCache.get(cacheKey)
     if (cached !== undefined && cached.expires > Date.now()) return cached.result
 
-    for (const engine of this.engines) {
+    let weakSources: SearchHit[] = []
+    let anchored: SearchHit[] = []
+    let anchoredTruncated = false
+    let sawParsedLeads = false
+    const exact = preciseSearchAnchors(request.query).length > 0
+    const budgetMs = Math.min(120_000, request.collectionBudgetMs ?? this.timeoutMs * this.engines.length)
+    if (!Number.isFinite(budgetMs) || budgetMs <= 0)
+      throw new WebError('invalid search collection budget', 'WEB_PROVIDER_TIMEOUT')
+    const end = performance.now() + budgetMs
+    const queries = [request.query, ...(request.allowQueryExpansion === false ? [] : searchQueryVariants(request.query))]
+    const routes = queries.flatMap(query => this.engines.map(engine => ({ query, engine })))
+    for (const { query, engine } of routes) {
+      signal?.throwIfAborted()
       if ((this.engineCooldown.get(engine) ?? 0) > Date.now()) continue
-      const response = await this.fetchEngine(engine, request.query, signal)
+      const remaining = Math.floor(end - performance.now())
+      if (remaining <= 0) break
+      const response = await this.fetchEngine(engine, query, Math.min(this.timeoutMs, remaining), signal)
       if ([202, 403, 429, 503].includes(response.status)) {
         this.engineCooldown.set(engine, Date.now() + 120_000)
-        await response.body?.cancel().catch(() => {})
         continue
       }
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => {})
+      if (response.status < 200 || response.status >= 300) {
         continue
       }
       let sources: SearchHit[]
       try {
-        if (engine === 'wikipedia') sources = parseWikipedia(await response.json())
+        if (engine === 'wikipedia') sources = parseWikipedia(JSON.parse(response.text))
         else {
-          const html = await response.text()
+          const html = response.text
           // Many challenges return HTTP 200 with a CAPTCHA page. Never treat
           // those pages as search results or immediately retry the same host.
           if (isChallengePage(html)) {
@@ -77,14 +94,23 @@ export class FreeSearchProvider implements WebSearchProvider {
         // API changes or malformed upstream payloads are recoverable via the next free source.
         continue
       }
-      const anchor = strongSearchAnchor(request.query)
-      if (anchor !== undefined) {
-        sources = sources.filter(s => normalizeSearchText(s.title + ' ' + (s.snippet ?? '') + ' ' + s.url).includes(anchor))
+      signal?.throwIfAborted()
+      sawParsedLeads ||= sources.length > 0
+      const matched = selectSearchLeads(request.query, sources)
+      if (!exact && weakSources.length === 0 && sources.length > 0) weakSources = sources
+      sources = matched
+      if (exact) {
+        const combined = [...anchored, ...prioritizeSearchLeads(request.query, matched, 64)]
+        anchored = prioritizeSearchLeads(request.query, combined, 64)
+        anchoredTruncated ||= combined.length > 64 || matched.length > 64
+        sources = prioritizeSearchLeads(request.query, anchored, request.maxResults ?? 64)
+        if (!hasSearchLeadQuality(request.query, sources)) continue
       }
       if (sources.length > 0) {
         const result = {
           sources: capSources(sources, request.maxResults),
-          truncated: request.maxResults !== undefined && sources.length > request.maxResults,
+          truncated: exact ? anchoredTruncated || anchored.length > sources.length
+            : request.maxResults !== undefined && sources.length > request.maxResults,
         }
         this.queryCache.set(cacheKey, { expires: Date.now() + 30_000, result })
         if (this.queryCache.size > 128) {
@@ -96,10 +122,29 @@ export class FreeSearchProvider implements WebSearchProvider {
         return result
       }
     }
+    signal?.throwIfAborted()
+    if (exact && anchored.length > 0) {
+      const selected = prioritizeSearchLeads(request.query, anchored, request.maxResults ?? 64)
+      return {
+        sources: selected, truncated: anchoredTruncated || anchored.length > selected.length,
+        content: 'Partial discovery. Missing exact metadata for: '
+          + missingSearchAnchors(request.query, selected).join(', ') + '. Sources are discovery leads only.',
+      }
+    }
+    if (exact && sawParsedLeads) return {
+      sources: [], truncated: false,
+      content: 'No matching exact entity was found. Missing exact metadata for: '
+        + preciseSearchAnchors(request.query).join(', ') + '. No evidence was established.',
+    }
+    if (!exact && weakSources.length > 0) {
+      return { sources: capSources(weakSources, request.maxResults),
+        content: 'Discovery metadata is unconfirmed; inspect relevant original documents.',
+        truncated: request.maxResults !== undefined && weakSources.length > request.maxResults }
+    }
     throw new WebError('no free search engine returned results', 'WEB_PROVIDER_TRANSIENT')
   }
 
-  private async fetchEngine(engine: FreeSearchEngine, query: string, signal?: AbortSignal): Promise<Response> {
+  private async fetchEngine(engine: FreeSearchEngine, query: string, budgetMs: number, signal?: AbortSignal): Promise<EngineResponse> {
     const endpoint = engine === 'bing'
       ? 'https://www.bing.com/search'
       : engine === 'duckduckgo'
@@ -109,28 +154,59 @@ export class FreeSearchProvider implements WebSearchProvider {
       ? `${endpoint}?action=query&list=search&format=json&srsearch=${encodeURIComponent(query)}&srlimit=10`
       : `${endpoint}?q=${encodeURIComponent(query).replace(/%20/g, '+')}`
     const controller = new AbortController()
-    const timer = setTimeout(() =>{  controller.abort(new Error('free search timeout')) }, this.timeoutMs)
+    const timer = setTimeout(() => { controller.abort(new Error('free search timeout')) }, budgetMs)
     const combined = signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal])
     try {
-      return await this.fetcher(url, { signal: combined, headers: { accept: engine === 'wikipedia' ? 'application/json' : 'text/html', 'user-agent': PHOENIX_USER_AGENT } })
+      const response = await awaitSearchWork(combined, async () => {
+        const result = await this.fetcher(url, { signal: combined,
+          headers: { accept: engine === 'wikipedia' ? 'application/json' : 'text/html', 'user-agent': PHOENIX_USER_AGENT } })
+        if (combined.aborted) {
+          void result.body?.cancel().catch(() => {})
+          combined.throwIfAborted()
+        }
+        return result
+      })
+      if (!response.ok || response.status === 202) {
+        void response.body?.cancel().catch(() => {})
+        return { status: response.status, text: '' }
+      }
+      return { status: response.status, text: await boundedEngineText(response, combined) }
     } catch (error) {
-      if (signal?.aborted === true) throw signal.reason ?? error
-      return new Response('', { status: 599 })
+      if (signal?.aborted === true) throw signal.reason ?? error ?? new WebError('web search was aborted', 'WEB_SEARCH_ABORTED')
+      return { status: 599, text: '' }
     } finally {
       clearTimeout(timer)
     }
   }
 }
 
-function normalizeSearchText(value: string): string {
-  return value.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase()
-}
-
-function strongSearchAnchor(query: string): string | undefined {
-  const norm = normalizeSearchText(query)
-  if (/\bartemis\b/u.test(norm)) return 'artemis'
-  if (/\bdengue\b/u.test(norm)) return 'dengue'
-  return undefined
+/** Decode a bounded upstream result without leaving a stalled body unobserved. */
+async function boundedEngineText(response: Response, signal: AbortSignal): Promise<string> {
+  const length = response.headers.get('content-length')
+  if (length !== null && Number(length) > MAX_ENGINE_BYTES) {
+    void response.body?.cancel().catch(() => {})
+    throw new Error('free search response exceeds byte limit')
+  }
+  if (response.body === null) return ''
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let total = 0
+  let chunks = 0
+  let text = ''
+  let complete = false
+  try {
+    for (;;) {
+      const result = await awaitSearchWork(signal, () => reader.read())
+      if (result.done) { complete = true; return text + decoder.decode() }
+      total += result.value.byteLength
+      chunks++
+      if (total > MAX_ENGINE_BYTES || chunks > MAX_ENGINE_CHUNKS) throw new Error('free search response exceeds limit')
+      text += decoder.decode(result.value, { stream: true })
+    }
+  } finally {
+    if (!complete) void reader.cancel().catch(() => {})
+    else reader.releaseLock()
+  }
 }
 
 function isChallengePage(html: string): boolean {
