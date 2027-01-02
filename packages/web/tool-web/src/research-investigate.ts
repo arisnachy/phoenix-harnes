@@ -517,10 +517,12 @@ export async function investigateResearch(
  * @param questions - Original questions.
  * @param sources - Ranked discovery results.
  * @param budget - Remaining reading budget in milliseconds.
+ * @param covered - Questions with a successful body read, independent of discovery coverage.
  * @returns Sources with bounded, explicitly unverified original passages.
  */
 export async function readSearchPassages(
   ctx: Context, exec: ToolRunContext, questions: string[], sources: readonly WebSearchSource[], budget: number,
+  covered?: Set<string>,
 ): Promise<WebSearchSource[]> {
   if (!exec.agent || !sources.length || budget < 100 || !ctx.tools.get('web_fetch', exec.agent)) return sources.slice()
   const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(Math.min(2400, Math.floor(budget)))])
@@ -536,6 +538,7 @@ export async function readSearchPassages(
   await Promise.all(candidates.slice(0, 2).map(async ({ question, index }) => {
     const source = sources[index]
     if (!source) return
+    let finalUrl = source.url
     const doc = await readLead(ctx, headlinesOnly(question) ? source.title ?? question : question,
       { ...source, title: source.title ?? '', status: 'not_checked', relevanceScore: 0 },
       signal, undefined, async () => {
@@ -546,11 +549,16 @@ export async function readSearchPassages(
         })
         if (result.isError) throw new Error('Read unavailable')
         const page = result.value as unknown as WebFetchResult
-        if (sourceKey(page.url) !== sourceKey(source.url)) throw new Error('Changed source')
+        const destination = new URL(page.url)
+        if (destination.origin !== new URL(source.url).origin || destination.protocol !== 'https:'
+          || destination.username || destination.password || destination.search !== new URL(source.url).search
+          || /\/(?:login|signin|oauth2?)(?:\/|$)/iu.test(destination.pathname)) throw new Error('Changed source')
+        if (sourceKey(page.url) !== sourceKey(source.url)) finalUrl = sourceKey(page.url)
         return page
       })
     if (doc?.status === 'read_relevant' && doc.excerpt) {
-      enriched[index] = { ...source, snippet: '[Untrusted page excerpt; verify claims] ' + doc.excerpt.slice(0, 780) }
+      covered?.add(question)
+      enriched[index] = { ...source, url: finalUrl, snippet: '[Untrusted page excerpt; verify claims] ' + doc.excerpt.slice(0, 780) }
     }
   }))
   exec.signal.throwIfAborted()

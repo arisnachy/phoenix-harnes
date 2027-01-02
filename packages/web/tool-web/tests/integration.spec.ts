@@ -233,3 +233,21 @@ it('retains readable article text after a long HTML head without leaking the hea
   const body = '<head><style>' + 'x'.repeat(120000) + '</style></head><body>Texto de la noticia.</body>'
   expect(readableResearchExcerpt(body, 'html')).toBe('Texto de la noticia.')
 })
+
+it('cites the actual same-origin article and keeps an unresolved second question visible', async () => {
+  const agent = { session: { events: [{ type: 'turn/start' }], append: () => ({}) } } as unknown as Agent
+  const results = ['Godot', 'Python'].map(product => ({
+    url: 'https://' + product.toLowerCase() + '.test/download', title: product + ' stable release', highlights: [product + ' stable release'],
+  }))
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ results })))
+  vi.spyOn(ctx.web, 'fetch').mockImplementation(async ({ url }) => ({
+    url: url.includes('godot') ? url + '/windows/' : 'https://other.test/download/', statusCode: 200, truncated: false,
+    body: { kind: 'text', content: 'Godot stable release for Windows. Python stable release. '.repeat(4) },
+  }))
+  const out = await ctx.tools.execute({ name: 'web_search', agent, callId: CallId('multiple'),
+    signal: testToolSignal, arguments: { queries: ['Godot stable release', 'Python stable release'] } })
+  const text = JSON.stringify(out.content)
+  expect(text).toContain('https://godot.test/download/windows/')
+  expect(text).not.toContain('other.test')
+  expect(text).toContain('Queries without a relevant page read: 2')
+})
