@@ -489,7 +489,10 @@ describe('tool-web registration', () => {
     const { fiber, ctx } = await mountTools()
     const prompt = await ctx.systemPrompt.assemble()
     const text = prompt.sections.map(s => s.text).join('\n')
-    expect(text).toContain(`Use the web_search tool to discover current information on the web. The required queries array accepts 1–${WEB_SEARCH_MAX_QUERIES} non-empty search queries; use a one-item array for a single search. It returns an optional answer plus a list of source URLs. Follow up with web_fetch when you need the full content of a specific result, and cite the relevant URLs as markdown links.`)
+    expect(text).toContain('Use web_search for current information with 1–' + String(WEB_SEARCH_MAX_QUERIES)
+      + ' focused queries (one is normally enough).')
+    expect(text).toContain('Search results and snippets are leads, not proof.')
+    expect(text).toContain('using web_fetch, prioritizing primary and independent evidence.')
     expect(text).toContain('Use the web_fetch tool to retrieve the content of a specific HTTP(S) URL')
     await fiber.dispose()
   })
@@ -513,7 +516,7 @@ describe('tool-web execution through the real registry', () => {
     const { fiber, call } = await mountTools({ webConfig: { searchProvider: 'stub-search' }, search: searchProvider(result) })
     const out = await call('web_search', { queries: ['q'] })
     expect(out.isError).toBe(false)
-    expect(out.value).toEqual(result)
+    expect(out.value).toEqual({ ...result, content: 'answer\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.' })
     expect(out.content.map(b => b.type === 'text' ? b.text : '').join('')).toContain('[A](https://a.test)')
     await fiber.dispose()
   })
@@ -557,7 +560,7 @@ describe('tool-web execution through the real registry', () => {
     const out = await pending
     expect(out.isError).toBe(false)
     expect(out.value).toEqual({
-      content: '### one\n\nanswer one\n\n### two\n\nanswer two',
+      content: '### one\n\nanswer one\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.\n\n### two\n\nanswer two\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.',
       sources: [
         { url: 'https://a.test', title: 'A' },
         { url: 'https://b.test', title: 'B' },
@@ -583,6 +586,7 @@ describe('tool-web execution through the real registry', () => {
     const out = await call('web_search', { queries: ['one', 'two'] })
     expect(out.isError).toBe(false)
     expect(out.value).toEqual({
+      content: '### one\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.\n\n### two\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.',
       sources: [
         { url: 'https://a.test' },
         { url: 'https://b.test' },
@@ -593,37 +597,28 @@ describe('tool-web execution through the real registry', () => {
     await fiber.dispose()
   })
 
-  it('aborts sibling searches and waits for them to settle before reporting a batch failure', async () => {
-    let siblingAborted = false
-    let releaseSibling: (() => void) | undefined
+  it('preserves successful sibling search when an independent query fails', async () => {
     const provider: WebSearchProvider = {
       id: 'stub-search',
       available: () => available,
-      search: (request, signal) => {
-        if (request.query === 'one') return Promise.reject(new Error('first search failed'))
-        return new Promise((_resolve, reject) => {
-          releaseSibling = () => { reject(new Error('sibling search stopped')) }
-          signal?.addEventListener('abort', () => {
-            siblingAborted = true
-          }, { once: true })
-        })
+      search: async (request, signal) => {
+        if (request.query === 'one') throw new Error('first search failed')
+        signal?.throwIfAborted()
+        return { sources: [{ url: 'https://verified-lead.test' }], truncated: false }
       },
     }
     const { fiber, call } = await mountTools({ webConfig: { searchProvider: 'stub-search' }, search: provider })
-    const pending = call('web_search', { queries: ['one', 'two'] })
-    let callSettled = false
-    void pending.then(() => { callSettled = true })
     try {
-      await vi.waitFor(() => { expect(siblingAborted).toBe(true) })
-      await Promise.resolve()
-      expect(callSettled).toBe(false)
+      const out = await call('web_search', { queries: ['one', 'two'] })
+      expect(out.isError).toBe(false)
+      expect(out.value).toEqual({
+        content: '### two\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.\n\nSome search queries failed; successful sources remain discovery leads only: one',
+        sources: [{ url: 'https://verified-lead.test' }],
+        truncated: false,
+      })
     } finally {
-      releaseSibling?.()
+      await fiber.dispose()
     }
-    const out = await pending
-    expect(out.isError).toBe(true)
-    expect(out.content).toEqual([{ type: 'text', text: 'Error: first search failed' }])
-    await fiber.dispose()
   })
 
   it('caps combined multi-query results to searchMaxResults', async () => {
@@ -641,6 +636,7 @@ describe('tool-web execution through the real registry', () => {
     const out = await call('web_search', { queries: ['one', 'two'] })
     expect(out.isError).toBe(false)
     expect(out.value).toEqual({
+      content: '### one\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.\n\n### two\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.',
       sources: [{ url: 'https://a.test' }, { url: 'https://c.test' }],
       truncated: true,
     })
@@ -657,11 +653,11 @@ describe('tool-web execution through the real registry', () => {
     const { ctx, fiber, call } = await mountTools({ webConfig: { searchProvider: 'stub-search' }, search: searchProvider(result) })
     const out = await call('web_search', { queries: ['q'] })
     expect(out.meta).toEqual({
-      answer: 'answer', truncated: true,
+      answer: 'answer\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.', truncated: true,
       sources: [{ url: 'https://a.test', title: 'A', snippet: 'snip', publishedAt: '2026-07-20' }],
     })
     const view = ctx.tools.get('web_search')?.presentResult?.({ queries: ['q'] }, { content: out.content, isError: out.isError, ...out.meta !== undefined ? { meta: out.meta } : {} })
-    expect(view).toMatchObject({ card: 'web', kind: 'search', truncated: true, answer: 'answer' })
+    expect(view).toMatchObject({ card: 'web', kind: 'search', truncated: true, answer: 'answer\n\nDiscovery metadata is unconfirmed; inspect relevant original documents.' })
     await fiber.dispose()
   })
 
@@ -773,7 +769,11 @@ describe('tool-web execution through the real registry', () => {
     const { ctx, fiber } = await mountTools({ webConfig: { searchProvider: 'stub-search' }, search: provider })
     const controller = new AbortController()
     await ctx.tools.execute({ callId: CallId('search-1'), name: 'web_search', arguments: { queries: ['q'] }, signal: controller.signal })
-    expect(seen.signal).toBe(controller.signal)
+    expect(seen.signal).toBeInstanceOf(AbortSignal)
+    expect(seen.signal).not.toBe(controller.signal)
+    const reason = new Error('Fixture user cancellation')
+    controller.abort(reason)
+    expect(seen.signal?.reason).toBe(reason)
     await fiber.dispose()
   })
 
@@ -793,7 +793,7 @@ describe('tool-web execution through the real registry', () => {
     const controller = new AbortController()
     const pending = ctx.tools.execute({ callId: CallId('search-multi-1'), name: 'web_search', arguments: { queries: ['one', 'two'] }, signal: controller.signal })
     await vi.waitFor(() => { expect(signals).toHaveLength(2) })
-    expect(signals[0]).toBe(signals[1])
+    expect(signals[0]).not.toBe(signals[1])
     expect(signals[0]).not.toBe(controller.signal)
     controller.abort(new Error('caller cancelled'))
     await pending
@@ -866,7 +866,7 @@ describe('searchMaxQueries is plugin config', () => {
     const schema = ctx.tools.schemas().find(item => item.name === 'web_search')
     expect(schema?.description).toContain('1–2 queries')
     const prompt = await ctx.systemPrompt.assemble()
-    expect(prompt.sections.map(section => section.text).join('\n')).toContain('accepts 1–2 non-empty search queries')
+    expect(prompt.sections.map(section => section.text).join('\n')).toContain('1\u20132 focused queries (one is normally enough)')
     const out = await call('web_search', { queries: ['one', 'two', 'three'] })
     expect(out.isError).toBe(true)
     expect(out.content).toEqual([{ type: 'text', text: 'Error: queries must contain at most 2 queries' }])

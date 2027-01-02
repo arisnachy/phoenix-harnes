@@ -101,7 +101,7 @@ export function webArtifactsForSession(events:readonly unknown[],visible:Readonl
     const { id,mime,title,data,executable }=d.meta.artifact
     if(typeof executable!=='boolean'||typeof title!=='string'||!title.trim()||title.length>240||typeof data!=='string'||!data.trim())continue
     if(mime!==websiteMime&&mime!==canvasMime)continue
-    if(!(call.name==='phoenix_canvas'&&id==='phoenix-canvas:'+callId&&(mime===websiteMime||mime===canvasMime)
+    if(!(call.name==='phoenix_canvas'&&id==='phoenix-canvas:'+callId
       ||call.name==='phoenix_website_preview'&&id==='phoenix-website:'+callId&&mime===websiteMime))continue
     if(data.length>maxWebBytes)continue
     // Session events are deeply frozen. Never cache mutable fixture/input rows.

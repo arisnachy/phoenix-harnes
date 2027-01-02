@@ -23,6 +23,10 @@ export interface WebSearchRequest {
    * regardless.
    */
   readonly maxResults?: number
+  /** Internal collection budget (ms), set by governed consumers, not a model argument. */
+  readonly collectionBudgetMs?: number
+  /** False when the caller already supplies a diversified query batch. */
+  readonly allowQueryExpansion?: boolean
 }
 
 /**

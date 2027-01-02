@@ -6,6 +6,8 @@ Proveedor de búsqueda sin claves para PHOENIX. Consulta Bing HTML y DuckDuckGo 
 
 No almacena credenciales ni convierte una respuesta anti-bot en una cita. La navegación con Chrome dedicado puede montarse como proveedor independiente sobre el mismo seam `ctx.web`.
 
+La API pública de Wikidata se consulta solo para definiciones breves con alias y contexto explícito. Se envían únicamente el alias y el idioma, nunca el contexto completo; la coincidencia literal y la relevancia se evalúan localmente. Las fuentes son pistas, no una confirmación factual. Con consultas compuestas o con exclusiones se conserva la consulta literal; los alias ambiguos se presentan como alternativas, no como una respuesta elegida.
+
 ## Model Experience
 
 ### Conversation tool result, indirectly

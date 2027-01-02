@@ -9,6 +9,7 @@ PHOENIX now uses free web search by default. No paid provider is needed for this
 - The base profile uses `free-html` first instead of a paid OpenRouter search.
 - Bing and DuckDuckGo are keyless HTML options; both can restrict automation.
 - Wikipedia's official Spanish MediaWiki API is a third free discovery option.
+- Wikidata's public entity-search API is used for short, contextual alias definitions. It receives only the alias and language; context is evaluated locally. Literal matches are discovery leads, not verified claims. Ambiguous aliases are presented as alternatives rather than selected automatically, and compound requests or requests with exclusions retain the original literal query.
 - HTTP fetching identifies itself as `PHOENIX-ResearchBot/1.0`, with a source link to the PHOENIX GitHub repository. It never impersonates a human browser.
 - Before public fetches, a bounded `robots.txt` preflight applies user-agent, Allow/Disallow, and Crawl-delay directives.
 - Per-origin throttling and cooldowns prevent loops after HTTP 403/429/503. CAPTCHA and challenge HTML are not treated as research evidence.

@@ -6,8 +6,10 @@
 import { createHash } from 'node:crypto'
 import { buildExpertResearchContract, type ExpertResearchContract } from './expert-research.ts'
 import type { Context } from '@phoenix-ai/cordis'
+import { awaitSearchWork, filterSearchConstraints, originalSearchRejection,
+  queryWithoutSearchOperators, searchConstraintNotice } from '@phoenix-ai/dsh-web'
 import type { ResearchOutcome, ResearchPlan } from './research.ts'
-import { assessResearchRelevance, isBlockedResearchBody, normalizeResearchText,
+import { assessResearchRelevance, hasResearchReadContext, isBlockedResearchBody, normalizeResearchText,
   readableResearchExcerpt, researchFocus } from './research-relevance.ts'
 
 /** Dependency-injected planner keeps execution independent from tool registration. */
@@ -83,7 +85,8 @@ export interface InvestigationReport {
 
 function safeDetail(error: unknown): string {
   try {
-    const value = error instanceof Error ? error.message : String(error)
+    const original = originalSearchRejection(error)
+    const value = original instanceof Error ? original.message : String(original)
     return value.replace(/[\r\n\t]/gu, ' ').slice(0, 180)
   } catch {
     // A provider may reject with a value that cannot be converted to text.
@@ -94,24 +97,39 @@ function sourceKey(url: string): string {
   try { const parsed = new URL(url); parsed.hash = ''; return parsed.toString() }
   catch { return url }
 }
-function relevantExcerpt(content: string, question: string): string {
+function relevantExcerpt(content: string, question: string, url: string): string {
   const terms = researchFocus(question).slice(0, 8)
-  let bestStart = 0
+  let best = content.slice(0, 1450)
   let bestScore = -1
-  // Compare bounded raw-text windows, not offsets in a normalized string:
-  // accent removal and HTML entity decoding change character positions.
+  // Inspect overlapping literal windows across the bounded readable text.
+  // The original path and search metadata cannot certify a body match.
+  // Favor a window that actually contains a relevant identity and geography;
+  // never infer relevance from preceding/following generic words alone.
   for (let start = 0; start < content.length; start += 700) {
-    const text = normalizeResearchText(content.slice(start, start + 1450))
+    const window = content.slice(start, start + 1450)
+    if (!hasReadableSubject(question, url, window)) continue
+    const text = normalizeResearchText(window)
     const found = terms.filter(term => text.includes(term))
     const score = found.length * 10
       + found.reduce((sum, term) => sum + Math.min(5, text.split(term).length - 1), 0)
     if (score > bestScore) {
       bestScore = score
-      const first = Math.min(text.length, ...found.map(term => text.indexOf(term)).filter(index => index >= 0))
-      bestStart = Math.max(0, start + first - 70)
+      best = window
     }
   }
-  return content.slice(bestStart, bestStart + 1450)
+  // Prefer a literal short quote from inside the winning window. A window
+  // may start with navigation even though its later text contains the topic.
+  // Score overlapping raw slices, never use normalized string offsets.
+  let quoteStart = 0
+  let quoteScore = -1
+  for (let start = 0; start < best.length; start += 120) {
+    const quote = best.slice(start, start + 280)
+    if (!hasReadableSubject(question, url, quote)) continue
+    const text = normalizeResearchText(quote)
+    const score = terms.filter(term => text.includes(term)).length
+    if (score > quoteScore) { quoteScore = score; quoteStart = start }
+  }
+  return best.slice(quoteStart)
 }
 function sourceOwner(url: string): string {
   const host = new URL(url).hostname.toLowerCase().replace(/^www\./u, '')
@@ -125,29 +143,9 @@ function sourceOwner(url: string): string {
 function hasReadableSubject(question: string, url: string, excerpt: string): boolean {
   // The URL path may contain the keyword even when the actual page is irrelevant.
   // Validate against the READ body, using only the origin for the geography TLD.
-  return assessResearchRelevance(question, { url: new URL('/', url).toString(), snippet: excerpt }, 'general').relevant
-}
-
-/**
- * Bound the wait even when a transport ignores the signal it receives. Keep
- * its rejection observed after abort, and remove listeners after each wait.
- */
-async function waitForResearchWork<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
-  signal.throwIfAborted()
-  return new Promise<T>((resolve, reject) => {
-    const stopWaiting = () => { reject(signal.reason) }
-    signal.addEventListener('abort', stopWaiting, { once: true })
-    void Promise.resolve().then(() => {
-      signal.throwIfAborted()
-      return work()
-    }).then((result) => {
-      signal.removeEventListener('abort', stopWaiting)
-      resolve(result)
-    }, (error: unknown) => {
-      signal.removeEventListener('abort', stopWaiting)
-      reject(error)
-    })
-  })
+  const topical = queryWithoutSearchOperators(question)
+  return assessResearchRelevance(topical, { url: new URL('/', url).toString(), snippet: excerpt }, 'general').relevant
+    && hasResearchReadContext(topical, excerpt)
 }
 
 /**
@@ -163,7 +161,7 @@ async function readLead(
   source: InvestigationDocument, signal: AbortSignal,
 ): Promise<InspectedDocument | undefined> {
   try {
-    const result = await waitForResearchWork(signal, () => ctx.web.fetch({ url: source.url }, signal))
+    const result = await awaitSearchWork(signal, () => ctx.web.fetch({ url: source.url }, signal))
     signal.throwIfAborted()
     const accessedAt = new Date().toISOString()
     if (result.statusCode === 403 || result.statusCode === 429 || result.statusCode === 503) {
@@ -178,15 +176,23 @@ async function readLead(
       return { ...source, status: 'challenge', httpStatus: result.statusCode, accessedAt,
         detail: 'HTML challenge or CAPTCHA despite HTTP success; not evidence.' }
     }
-    const content = readableResearchExcerpt(result.body.content, result.body.kind, 18_000)
+    if (/(?:^|\s)(?:filetype|ext):pdf(?=\s|$)/iu.test(question)) {
+      return { ...source, status: 'unavailable', httpStatus: result.statusCode, accessedAt,
+        detail: 'The current reader cannot verify a requested PDF MIME/body; a URL suffix is not PDF evidence.' }
+    }
+    if (filterSearchConstraints(question, [{ url: result.url, title: source.title }]).length === 0) {
+      return { ...source, status: 'unavailable', httpStatus: result.statusCode, accessedAt,
+        detail: 'The retrieved URL no longer meets the requested discovery constraints.' }
+    }
+    const content = readableResearchExcerpt(result.body.content, result.body.kind, 48_000)
     if (content.length < 100) {
       return { ...source, status: 'unavailable', httpStatus: result.statusCode, accessedAt,
         detail: 'Content was too short to substantiate research claims.' }
     }
-    const excerpt = relevantExcerpt(content, question)
+    const excerpt = relevantExcerpt(content, question, result.url)
     if (!hasReadableSubject(question, result.url, excerpt)) {
       return { ...source, status: 'read_off_topic', httpStatus: result.statusCode, accessedAt,
-        detail: 'The retrieved text does not establish topical relevance; discarded from evidence.' }
+        detail: 'The retrieved text does not establish the requested identity and topic in context; discarded from evidence.' }
     }
     return { ...source, status: 'read_relevant', httpStatus: result.statusCode, accessedAt,
       excerpt, quote: excerpt.slice(0, 280), evidenceOwner: sourceOwner(result.url),
@@ -220,6 +226,8 @@ export async function investigateResearch(
   // Preserve partial evidence instead of letting the outer 65-second tool
   // timeout discard an otherwise successful investigation.
   const budgetSignal = AbortSignal.any([signal, AbortSignal.timeout(depth === 'expert' ? 108_000 : depth === 'deep' ? 55_000 : 35_000)])
+  // Read the live signal after each await; a previous false observation is not stable.
+  const isBudgetAborted = (): boolean => budgetSignal.aborted
   let budgetExhausted = false
   const initial = plan(input.question, input.domain, 0)
   const maxBatches = Math.min(initial.totalBatches, depth === 'expert' ? 8 : depth === 'deep' ? 3 : 2)
@@ -289,15 +297,15 @@ export async function investigateResearch(
   // budget on a blocked SERP or six pages from the same host.
   for (let batch = 0; batch < maxBatches; batch++) {
     signal.throwIfAborted()
-    if (budgetSignal.aborted) { budgetExhausted = true; break }
+    if (isBudgetAborted()) { budgetExhausted = true; break }
     const queryPlan = batch === 0 ? initial : plan(input.question, input.domain, batch)
     let outcome: ResearchOutcome
     try {
-      outcome = await waitForResearchWork(budgetSignal, () => search(ctx, queryPlan, 8, budgetSignal))
+      outcome = await awaitSearchWork(budgetSignal, () => search(ctx, queryPlan, 8, budgetSignal))
       budgetSignal.throwIfAborted()
     } catch (error) {
       signal.throwIfAborted()
-      if (budgetSignal.aborted) { budgetExhausted = true; break }
+      if (isBudgetAborted()) { budgetExhausted = true; break }
       throw error
     }
     outcomes.push(outcome)
@@ -332,7 +340,7 @@ export async function investigateResearch(
       // still aborts the report before any results are returned.
       const checked = await Promise.all(group.map(lead => readLead(ctx, input.question, lead, budgetSignal)))
       signal.throwIfAborted()
-      budgetExhausted = budgetSignal.aborted
+      budgetExhausted = isBudgetAborted()
       for (const doc of checked) {
         if (doc === undefined) continue
         readsThisBatch++
@@ -358,7 +366,9 @@ export async function investigateResearch(
   const independentEvidence = independent()
   const challengesCount = [...inspected.values()].filter(doc => doc.status === 'challenge').length
   const failedQueries = outcomes.flatMap(outcome => outcome.failedQueries)
+  const constraintNotice = searchConstraintNotice(input.question)
   const limitations = [
+    ...(constraintNotice !== undefined ? [constraintNotice] : []),
     ...(budgetExhausted ? ['Se alcanzó el presupuesto de tiempo; se conservó la evidencia parcial en vez de inventar resultados.'] : []),
     ...(readRelevantCount === 0 ? ['No se recuperó texto primario pertinente; la búsqueda no demuestra los hechos investigados.'] : []),
     ...(readRelevantCount > 0 && independentEvidence.count < 2

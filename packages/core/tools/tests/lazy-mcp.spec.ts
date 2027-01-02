@@ -2517,6 +2517,52 @@ it('does not restore a revoked local website preview or replace it with public n
 })
 
 it.each([
+  ['Crea un simulador con controles para cambiar parámetros.', true],
+  ['Explícame la energía con una demostración interactiva.', true],
+  ['Build an interactive finance simulator with editable assumptions.', true],
+  ['¿Qué es un simulador?', false],
+  ['Haz un gráfico interactivo de ventas.', false],
+  ['Crea un flujograma con ramas.', false],
+  ['Crea una calculadora pero solo código.', false],
+  ['No crees una interfaz interactiva.', false],
+] as const)('offers only the scoped mini-app schema for a real interactive request: %s', async (text, interactive) => {
+  const adapter = new NavigationAdapter([{ text: 'Done.' }])
+  const ctx = await mountAgentLoop(adapter)
+  for (const name of ['phoenix_canvas', 'phoenix_website_preview', 'phoenix_visualize', 'read', 'write', 'pwsh']) {
+    ctx.tools.register(tool(name))
+  }
+  const agent = ctx.agentLoop.create(SessionId('local-interactive-mini-app'), { provider: 'phoenix-local', model: 'navigation-test' })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message(text, { kind: 'user' }))
+    await idle
+    const names = adapter.requests[0]?.tools?.map(item => item.name) ?? []
+    expect(names.includes('phoenix_canvas')).toBe(interactive)
+    if (interactive) {
+      for (const name of ['phoenix_website_preview', 'phoenix_visualize', 'read', 'write', 'pwsh']) expect(names).not.toContain(name)
+    }
+    expect(agent.session.events.filter(event => event.type === 'tool/call')).toHaveLength(0)
+  } finally { await ctx.fiber.dispose() }
+})
+
+it('never offers a hidden mini-app tool or executes a substitute', async () => {
+  const adapter = new NavigationAdapter([{ text: 'Done.' }])
+  const ctx = await mountAgentLoop(adapter)
+  for (const name of ['phoenix_canvas', 'phoenix_website_preview', 'write']) ctx.tools.register(tool(name))
+  const agent = ctx.agentLoop.create(SessionId('local-interactive-scope'), { provider: 'phoenix-local', model: 'navigation-test' })
+  const disposeRestriction = agent.ctx.tools.restrict({ deny: ['phoenix_canvas'] })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message('Crea una interfaz con controles interactivos para explorar valores.', { kind: 'user' }))
+    await idle
+    const names = adapter.requests[0]?.tools?.map(item => item.name) ?? []
+    expect(names).not.toContain('phoenix_canvas')
+    expect(names).not.toContain('phoenix_website_preview')
+    expect(agent.session.events.filter(event => event.type === 'tool/call')).toHaveLength(0)
+  } finally { disposeRestriction(); await ctx.fiber.dispose() }
+})
+
+it.each([
   ['Activa la autonomía de Finix 24/7 para trabajar por iniciativa propia.', ['phoenix_finix_autonomy'], ['gmail_send','pwsh']],
   ['Ajusta la tarea autónoma de Finix y prioriza mis archivos.', ['phoenix_finix_autonomy'], ['gmail_send','write']],
   ['No actives la autonomía 24/7.', [], ['phoenix_finix_autonomy']],

@@ -105,10 +105,11 @@ describe('end-to-end autonomous investigation contract', () => {
       expect(report).toMatchObject({
         budgetExhausted: true, readRelevantCount: 1, independentReadCount: 1, evidenceStatus: 'retrieved_unverified',
         sources: [
-          { url: nasaLead.url, status: 'read_relevant', excerpt: expect.stringContaining('Artemis II') },
+          { url: nasaLead.url, status: 'read_relevant' },
           { url: slow.url, status: 'not_checked' },
         ],
       })
+      expect(report.sources[0]?.excerpt).toContain('Artemis II')
     } finally {
       clearTimeout(expire)
       timeout.mockRestore()
@@ -350,11 +351,13 @@ describe('investigation evidence boundaries', () => {
     expect(report).toMatchObject({ depth: 'expert', readRelevantCount: 1, failedQueries: ['fixture query not available'] })
     expect(report.sources).toEqual(expect.arrayContaining([
       expect.objectContaining({ url: good, title: 'report.example', publishedAt: '2026-04-01',
-        status: 'read_relevant', detail: expect.stringContaining('truncated') }),
+        status: 'read_relevant' }),
       expect.objectContaining({ url: missing, status: 'unavailable', httpStatus: 404 }),
-      expect.objectContaining({ url: short, status: 'unavailable', detail: expect.stringContaining('too short') }),
+      expect.objectContaining({ url: short, status: 'unavailable' }),
       expect.objectContaining({ url: offline, status: 'unavailable', detail: 'Transport unavailable' }),
     ]))
+    expect(report.sources.find(source => source.url === good)?.detail).toContain('truncated')
+    expect(report.sources.find(source => source.url === short)?.detail).toContain('too short')
     expect(fetch.mock.calls.map(([source]) => source.url).sort()).toEqual([good, missing, short, offline].sort())
   })
 
@@ -544,4 +547,33 @@ describe('investigation evidence boundaries', () => {
       timeout.mockRestore()
     }
   })
+})
+
+it('reads both distinct compared identities, including a late literal match, excluding wrong sibling', async () => {
+  const question = 'compare Orion II and Atlas III mission specifications'
+  const orion = { title: 'Orion II mission specifications', url: 'https://orion.test/doc' }
+  const atlas = { title: 'Atlas III mission specifications', url: 'https://atlas.test/doc' }
+  const wrong = { title: 'Atlas IV mission specifications', url: 'https://wrong.test/doc' }
+  const { ctx, fetch } = webFixture([orion, atlas, wrong], async url => ({
+    url, statusCode: 200, truncated: false, body: { kind: 'text',
+      content: url.includes('atlas.test')
+        ? 'Mission general descriptions without an identified subject. '.repeat(450) + 'Atlas III mission specifications: documented test configuration 42.'
+        : 'Orion II mission specifications and physical configurations were documented. '.repeat(10) },
+  }))
+  const report = await investigateResearch(ctx, { question }, signal, planResearch, executeResearch)
+  expect(report.readRelevantCount).toBe(2)
+  expect(report.evidenceStatus).toBe('retrieved_unverified')
+  expect(report.sources.find(source => source.url === atlas.url)?.excerpt).toContain('Atlas III mission specifications')
+  expect(fetch.mock.calls.every(([request]) => !request.url.includes('wrong.test'))).toBe(true)
+})
+it('does not treat a precise identity in unrelated body text as relevant technical evidence', async () => {
+  const source = { title: 'ABC-123-X datasheet', url: 'https://one.test/spec' }
+  const { ctx } = webFixture([source], async url => ({
+    url, statusCode: 200, truncated: false, body: { kind: 'text',
+      content: 'ABC-123-X appears in a fictional novel about dragons and imaginary kingdoms. '.repeat(6) },
+  }))
+  const report = await investigateResearch(ctx, { question: 'ABC-123-X datasheet' }, signal, planResearch, executeResearch)
+  expect(report.readRelevantCount).toBe(0)
+  expect(report.evidenceStatus).toBe('search_results_only')
+  expect(report.sources[0]?.status).toBe('read_off_topic')
 })

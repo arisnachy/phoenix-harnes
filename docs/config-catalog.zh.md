@@ -1988,7 +1988,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/session/session-learning/src/index.ts:44`](../packages/session/session-learning/src/index.ts)
+Source: [`packages/session/session-learning/src/index.ts:45`](../packages/session/session-learning/src/index.ts)
 
 <a id="phoenix-aidsh-session-persistence-jsonl"></a>
 
@@ -3434,7 +3434,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:1778`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:1820`](../packages/core/tools/src/index.ts)
 
 <a id="phoenix-aidsh-typert-loader"></a>
 
@@ -3586,7 +3586,7 @@ export interface WebRuntimeConfig {
 }
 ```
 
-Source: [`packages/web/web/src/index.ts:55`](../packages/web/web/src/index.ts)
+Source: [`packages/web/web/src/index.ts:66`](../packages/web/web/src/index.ts)
 
 <a id="phoenix-aidsh-web-app"></a>
 
@@ -3613,7 +3613,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/bundle/web-app/src/index.ts:49`](../packages/bundle/web-app/src/index.ts)
+Source: [`packages/bundle/web-app/src/index.ts:50`](../packages/bundle/web-app/src/index.ts)
 
 <a id="phoenix-aidsh-web-fetch-http"></a>
 
@@ -3706,14 +3706,14 @@ Requires: `web`
 ```ts config-catalog
 /** Cordis configuration for the keyless search provider. */
 export interface Config {
-  /** Ordered public HTML engines; defaults to Bing followed by DuckDuckGo. */
+  /** Ordered generic engines, plus optional contextual Wikidata entity lookup. */
   engines?: FreeSearchEngine[]
   /** Per-engine request timeout in milliseconds. */
   timeoutMs?: number
 }
 
-/** Public HTML search engine supported by the keyless provider. */
-export type FreeSearchEngine = 'bing' | 'duckduckgo' | 'wikipedia'
+/** Public HTML or official JSON discovery engine supported by the keyless provider. */
+export type FreeSearchEngine = 'bing' | 'duckduckgo' | 'wikipedia' | 'wikidata'
 ```
 
 Source: [`packages/web/web-search-free/src/index.ts:13`](../packages/web/web-search-free/src/index.ts)

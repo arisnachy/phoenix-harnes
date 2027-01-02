@@ -13,7 +13,7 @@ describe('FreeSearchProvider', () => {
   it('uses Bing first and normalizes bounded sources', async () => {
     const fetcher = vi.fn(async () => new Response(bingHtml, { status: 200 }))
     const provider = new FreeSearchProvider({ fetcher, engines: ['bing', 'duckduckgo'] })
-    const result = await provider.search({ query: 'phoenix', maxResults: 1 })
+    const result = await provider.search({ query: 'title', maxResults: 1 })
     expect(fetcher).toHaveBeenCalledOnce()
     expect(result.sources).toEqual([{ url: 'https://example.com/a', title: 'A title', snippet: 'A snippet' }])
     expect(result.truncated).toBe(false)
@@ -173,6 +173,7 @@ describe('keyless search lifecycle and request boundaries', () => {
     const provider = new FreeSearchProvider({ fetcher, engines: ['bing', 'wikipedia'] })
     await expect(provider.search({ query: 'fixture', maxResults: 1 })).resolves.toEqual({
       sources: [{ url: 'https://es.wikipedia.org/wiki/First', title: 'First' }], truncated: true,
+      content: 'Discovery metadata is unconfirmed; inspect relevant original documents.',
     })
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
@@ -228,10 +229,10 @@ describe('keyless search transport and fixture isolation', () => {
   it('evicts the oldest query when the cache reaches its bound', async () => {
     const fetcher = vi.fn(async () => new Response(bingHtml))
     const provider = new FreeSearchProvider({ fetcher, engines: ['bing'] })
-    for (let i = 0; i < 129; i++) await provider.search({ query: `fixture-${i}` })
-    await provider.search({ query: 'fixture-128' })
+    for (let i = 0; i < 129; i++) await provider.search({ query: `title q${i}` })
+    await provider.search({ query: 'title q128' })
     expect(fetcher).toHaveBeenCalledTimes(129)
-    await provider.search({ query: 'fixture-0' })
+    await provider.search({ query: 'title q0' })
     expect(fetcher).toHaveBeenCalledTimes(130)
   })
 
@@ -270,7 +271,7 @@ describe('remaining keyless search outcomes', () => {
       throw failure
     })
     await expect(new FreeSearchProvider({ fetcher: inFlight }).search({ query: 'fixture' }, controller.signal))
-      .rejects.toBe(failure)
+      .rejects.toMatchObject({ code: 'WEB_SEARCH_ABORTED' })
     expect(inFlight).toHaveBeenCalledOnce()
   })
 
@@ -279,7 +280,7 @@ describe('remaining keyless search outcomes', () => {
     if (unavailable.body === null) throw new Error('Missing fixture body')
     vi.spyOn(unavailable.body, 'cancel').mockRejectedValueOnce(new Error('Already closed'))
     const fetcher = vi.fn().mockResolvedValueOnce(unavailable).mockResolvedValueOnce(new Response(duckHtml))
-    await expect(new FreeSearchProvider({ fetcher }).search({ query: 'fixture', maxResults: 5 }))
+    await expect(new FreeSearchProvider({ fetcher }).search({ query: 'title', maxResults: 5 }))
       .resolves.toMatchObject({ sources: [{ url: 'https://example.com/b' }], truncated: false })
   })
 
@@ -317,4 +318,146 @@ it('accepts an anchor in an article title when the article has no snippet', asyn
   await expect(provider.search({ query: 'Artemis' })).resolves.toMatchObject({
     sources: [{ url: 'https://example.test/launch', title: 'Artemis launch' }],
   })
+})
+
+describe('universal relevance-based fallback', () => {
+  it('escapes a plausible but wrong model sibling without inventing a result', async () => {
+    const wrong = '<li class="b_algo"><h2><a href="https://example.test/wrong">ABC-123-Y datasheet v2.1</a></h2></li>'
+    const right = '<a class="result__a" href="https://manufacturer.test/spec.pdf">ABC-123-X datasheet v2.1</a>'
+    const fetcher = vi.fn().mockResolvedValueOnce(new Response(wrong)).mockResolvedValueOnce(new Response(right))
+    const provider = new FreeSearchProvider({ fetcher, engines: ['bing', 'duckduckgo'] })
+    const result = await provider.search({ query: 'ABC-123-X v2.1 datasheet' })
+    expect(result.sources).toEqual([{ url: 'https://manufacturer.test/spec.pdf', title: 'ABC-123-X datasheet v2.1' }])
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+})
+it('accumulates coverage across free engines and prioritizes missing entity under result cap', async () => {
+  const first = '<li class="b_algo"><h2><a href="https://one.test/doc">ABC-123-X manual</a></h2></li>'
+    + '<li class="b_algo"><h2><a href="https://one.test/extra">ABC-123-X extra</a></h2></li>'
+  const second = '<a class="result__a" href="https://two.test/doc">DEF-456-Z manual</a>'
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response(first)).mockResolvedValueOnce(new Response(second))
+  const provider = new FreeSearchProvider({ fetcher, engines: ['bing', 'duckduckgo'] })
+  const result = await provider.search({ query: 'ABC-123-X and DEF-456-Z', maxResults: 2 })
+  expect(result.sources.map(source => source.url)).toEqual(['https://one.test/doc', 'https://two.test/doc'])
+  expect(result.truncated).toBe(true)
+  expect(result.content).toBeUndefined()
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
+it('returns a truthful partial result while not caching a missing exact entity as complete', async () => {
+  const first = '<li class="b_algo"><h2><a href="https://one.test/doc">ABC-123-X manual</a></h2></li>'
+  const fetcher = vi.fn(async () => new Response(first))
+  const provider = new FreeSearchProvider({ fetcher, engines: ['bing'] })
+  const request = { query: 'ABC-123-X and DEF-456-Z' }
+  const result = await provider.search(request)
+  expect(result.sources).toHaveLength(1)
+  expect(result.content).toContain('Missing exact metadata for: DEF-456-Z')
+  expect((await provider.search(request)).content).toContain('Missing exact metadata for: DEF-456-Z')
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+it('keeps a precise prior lead while a later successful HTTP response body stalls', async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response(
+    '<li class="b_algo"><h2><a href="https://one.test/doc">ABC-123-X manual</a></h2></li>',
+  )).mockResolvedValueOnce(new Response(new ReadableStream({ pull: () => new Promise<void>(() => {}) })))
+  const provider = new FreeSearchProvider({ fetcher, engines: ['bing', 'duckduckgo'], timeoutMs: 40 })
+  const result = await provider.search({ query: 'ABC-123-X and DEF-456-Z', collectionBudgetMs: 100 })
+  expect(result.sources).toHaveLength(1)
+  expect(result.content).toContain('Missing exact metadata for: DEF-456-Z')
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
+it('rejects parent cancellation during body read and does not invoke later free engines', async () => {
+  const controller = new AbortController()
+  const stop = new Error('Fixture user stop')
+  const fetcher = vi.fn(async () => new Response(new ReadableStream({
+    pull() { controller.abort(stop); return new Promise<void>(() => {}) },
+  })))
+  const provider = new FreeSearchProvider({ fetcher, engines: ['bing', 'duckduckgo'] })
+  await expect(provider.search({ query: 'ABC-123-X manual' }, controller.signal)).rejects.toBe(stop)
+  expect(fetcher).toHaveBeenCalledOnce()
+})
+
+it('rejects oversized streamed search body and advances only to configured next engine', async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response(new Uint8Array(2 * 1024 * 1024 + 1)))
+    .mockResolvedValueOnce(new Response('<a class="result__a" href="https://one.test/doc">ABC-123-X manual</a>'))
+  const provider = new FreeSearchProvider({ fetcher, engines: ['bing', 'duckduckgo'] })
+  const result = await provider.search({ query: 'ABC-123-X manual' })
+  expect(result.sources.map(source => source.url)).toEqual(['https://one.test/doc'])
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+it('rejects incidental short-code login/stock results and finds actual definition metadata', async () => {
+  const wrong = '<li class="b_algo"><h2><a href="https://social.test/rd/login">Social web login</a></h2></li>'
+    + '<li class="b_algo"><h2><a href="https://photos.test/rd">Stock photos</a></h2></li>'
+  const right = '<a class="result__a" href="https://dictionary.test/entry">RD: significado de una abreviatura</a>'
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response(wrong)).mockResolvedValueOnce(new Response(right))
+  const provider = new FreeSearchProvider({ fetcher, engines: ['bing', 'duckduckgo'] })
+  const result = await provider.search({ query: 'significado de RD' })
+  expect(result.sources.map(source => source.url)).toEqual(['https://dictionary.test/entry'])
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
+it('tries bounded technical reformulation only when direct configured routes have no useful exact lead', async () => {
+  const wrongBing = '<li class="b_algo"><h2><a href="https://wrong.test/photo">ABC-123-Y datasheet</a></h2></li>'
+  const wrongDuck = '<a class="result__a" href="https://wrong.test/quiz">ABC-123-Y datasheet</a>'
+  const right = '<li class="b_algo"><h2><a href="https://manufacturer.test/spec.pdf">ABC-123-X datasheet</a></h2></li>'
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response(wrongBing)).mockResolvedValueOnce(new Response(wrongDuck))
+    .mockResolvedValueOnce(new Response(right))
+  const provider = new FreeSearchProvider({ fetcher, engines: ['bing', 'duckduckgo'] })
+  const result = await provider.search({ query: 'find technical datasheet for ABC-123-X' })
+  expect(result.sources.map(source => source.url)).toEqual(['https://manufacturer.test/spec.pdf'])
+  expect(fetcher).toHaveBeenCalledTimes(3)
+  expect(new URL(String(fetcher.mock.calls[2]?.[0])).searchParams.get('q')).toContain('"ABC-123-X"')
+})
+
+it('does not add redundant reformulations to an already diversified query batch', async () => {
+  const wrongBing = '<li class="b_algo"><h2><a href="https://wrong.test/photo">ABC-123-Y datasheet</a></h2></li>'
+  const wrongDuck = '<a class="result__a" href="https://wrong.test/quiz">ABC-123-Y datasheet</a>'
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response(wrongBing)).mockResolvedValueOnce(new Response(wrongDuck))
+  const provider = new FreeSearchProvider({ fetcher, engines: ['bing', 'duckduckgo'] })
+  const result = await provider.search({ query: 'find technical datasheet for ABC-123-X', allowQueryExpansion: false })
+  expect(result.sources).toEqual([])
+  expect(result.content).toContain('Missing exact metadata for: ABC-123-X')
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
+it('does not reuse an expanded-query cache entry for a direct-only caller', async () => {
+  const wrongBing = '<li class="b_algo"><h2><a href="https://wrong.test/photo">ABC-123-Y datasheet</a></h2></li>'
+  const wrongDuck = '<a class="result__a" href="https://wrong.test/quiz">ABC-123-Y datasheet</a>'
+  const right = '<li class="b_algo"><h2><a href="https://manufacturer.test/spec.pdf">ABC-123-X datasheet</a></h2></li>'
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response(wrongBing)).mockResolvedValueOnce(new Response(wrongDuck))
+    .mockResolvedValueOnce(new Response(right)).mockResolvedValueOnce(new Response(wrongBing))
+    .mockResolvedValueOnce(new Response(wrongDuck))
+  const provider = new FreeSearchProvider({ fetcher, engines: ['bing', 'duckduckgo'] })
+  const query = 'ABC-123-X datasheet'
+  expect((await provider.search({ query })).sources.map(source => source.url)).toEqual(['https://manufacturer.test/spec.pdf'])
+  const direct = await provider.search({ query, allowQueryExpansion: false })
+  expect(direct.sources).toEqual([])
+  expect(direct.content).toContain('Missing exact metadata for: ABC-123-X')
+  expect(fetcher).toHaveBeenCalledTimes(5)
+})
+
+it('never broadens a caller-selected site or filetype operator during fallback', async () => {
+  const wrongBing = '<li class="b_algo"><h2><a href="https://wrong.test/doc">ABC-123-Y datasheet</a></h2></li>'
+  const wrongDuck = '<a class="result__a" href="https://wrong.test/doc">ABC-123-Y datasheet</a>'
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response(wrongBing)).mockResolvedValueOnce(new Response(wrongDuck))
+  const provider = new FreeSearchProvider({ fetcher, engines: ['bing', 'duckduckgo'] })
+  const query = 'ABC-123-X datasheet site:manufacturer.test filetype:pdf'
+  expect((await provider.search({ query })).sources).toEqual([])
+  expect(fetcher.mock.calls.map(([input]) => new URL(String(input)).searchParams.get('q'))).toEqual([query, query])
+})
+
+it('filters wrong host, spoofed host, suffix and hyphen-Roman sibling before returning a discovery lead', async () => {
+  const html = ([
+    ['https://unrelated.example/orion-ii.pdf', 'Orion II datasheet'],
+    ['https://vendor.example.bad/orion-ii.pdf', 'Orion II datasheet'],
+    ['https://vendor.example/orion-ii.html', 'Orion II datasheet'],
+    ['https://vendor.example/orion-iii.pdf', 'Orion III datasheet'],
+    ['https://docs.vendor.example/orion-ii.PDF', 'Orion II datasheet'],
+  ] as const).map(([url, title]) => '<li class="b_algo"><h2><a href="' + url + '">' + title + '</a></h2></li>').join('')
+  const fetcher = vi.fn(async () => new Response(html))
+  const provider = new FreeSearchProvider({ fetcher, engines: ['bing'] })
+  const result = await provider.search({ query: 'Orion-II datasheet site:vendor.example filetype:pdf' })
+  expect(result.sources.map(source => source.url)).toEqual(['https://docs.vendor.example/orion-ii.PDF'])
+  expect(result.content).toContain('actual MIME is unverified')
+  expect(fetcher).toHaveBeenCalledOnce()
 })

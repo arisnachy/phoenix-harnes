@@ -11,14 +11,14 @@ export const inject = ['web']
 
 /** Cordis configuration for the keyless search provider. */
 export interface Config {
-  /** Ordered public HTML engines; defaults to Bing followed by DuckDuckGo. */
+  /** Ordered generic engines, plus optional contextual Wikidata entity lookup. */
   engines?: FreeSearchEngine[]
   /** Per-engine request timeout in milliseconds. */
   timeoutMs?: number
 }
 
 export const Config: z<Config> = z.object({
-  engines: z.array(z.union(['bing', 'duckduckgo', 'wikipedia'] as const)),
+  engines: z.array(z.union(['bing', 'duckduckgo', 'wikipedia', 'wikidata'] as const)),
   timeoutMs: z.number().step(1).min(1),
 })
 

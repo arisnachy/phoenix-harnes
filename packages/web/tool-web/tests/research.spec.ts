@@ -241,3 +241,50 @@ it('retains independent leads if a provider throws synchronously', async () => {
     { url: 'https://example.org/artemis-ii' },
   ] })
 })
+
+it('retains a completed research discovery lead when an independent query transport ignores its deadline', async () => {
+  const question = 'ABC-123-X manual'
+  const plan = { ...planResearch(question), queries: ['ready', 'stalled'] }
+  const ctx = { web: { search: async (request: { query: string }) => {
+    if (request.query === 'stalled') return new Promise(() => {})
+    return { sources: [{ title: 'ABC-123-X manual', url: 'https://one.test/doc' }], truncated: false }
+  } } }
+  const result = await executeResearch(ctx as unknown as Pick<Context, 'web'>, plan, 8, new AbortController().signal, 100)
+  expect(result.status).toBe('partial')
+  expect(result.failedQueries).toEqual(['stalled'])
+  expect(result.sources.map(source => source.url)).toEqual(['https://one.test/doc'])
+})
+it('uses technical document and exact PDF discovery instead of academic-only scope for a part identifier', () => {
+  const plan = planResearch('find technical datasheet for ABC-123-X', 'science')
+  expect(plan.domain).toBe('general')
+  expect(plan.queries).toContain('"ABC-123-X" manufacturer official datasheet')
+  expect(plan.queries).toContain('"ABC-123-X" technical specification filetype:pdf')
+  expect(plan.queries).toHaveLength(3)
+})
+
+it('diversifies a short-code lookup with explicit contextual terms without guessing the answer', () => {
+  const plan = planResearch('significado de RD en geografia')
+  expect(plan.queries).toContain('"RD" significado abreviatura en geografia')
+  expect(plan.queries).toContain('"RD" abbreviation meaning definition en geografia')
+  expect(plan.queries).toHaveLength(3)
+})
+it('does not broaden an explicitly constrained research query into unrelated institutional sources', () => {
+  const query = 'ABC-123-X datasheet site:manufacturer.test filetype:pdf'
+  const plan = planResearch(query, 'science')
+  expect(plan.queries).toEqual([query])
+  expect(plan.totalBatches).toBe(1)
+})
+
+it('enforces research source constraints even when provider returns plausible wrong sources', async () => {
+  const plan = planResearch('Orion-II datasheet site:vendor.example filetype:pdf')
+  const ctx = { web: { search: async () => ({ sources: [
+    { url: 'https://unrelated.example/orion-ii.pdf', title: 'Orion II datasheet' },
+    { url: 'https://vendor.example/orion-ii.html', title: 'Orion II datasheet' },
+    { url: 'https://vendor.example/orion-iii.pdf', title: 'Orion III datasheet' },
+    { url: 'https://docs.vendor.example/orion-ii.pdf', title: 'Orion II datasheet' },
+  ], truncated: false }) } } as unknown as Pick<Context, 'web'>
+  const result = await executeResearch(ctx, plan, 8, signal)
+  expect(result.sources.map(source => source.url)).toEqual(['https://docs.vendor.example/orion-ii.pdf'])
+  expect(result.offTopicDropped).toBe(3)
+  expect(result.note).toContain('actual MIME is unverified')
+})
