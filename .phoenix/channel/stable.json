@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "ab629e69673a8116c6d0ce7b5079b28af077bb40",
-  "publishedAt": "2027-01-02T05:26:29Z",
+  "sourceCommit": "3f490d75a3f25db428e6424528fc99397faccd3e",
+  "publishedAt": "2027-01-02T06:26:06Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "3f490d75a3f25db428e6424528fc99397faccd3e",
+      "publishedAt": "2027-01-02T06:26:06Z",
+      "summary": "Merge pull request #2941 from arisnachy/fix/miniapp-native-combined-20270102",
+      "prNumber": 2941,
+      "changes": [
+        "Qualify native Canvas revision receipts and authored palettes",
+        "Type native Canvas integration fixtures against Host contracts",
+        "Refresh Canvas event graphs and internal bridge contracts"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "ab629e69673a8116c6d0ce7b5079b28af077bb40",
       "publishedAt": "2027-01-02T05:26:29Z",
