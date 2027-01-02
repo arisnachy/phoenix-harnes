@@ -20,3 +20,5 @@ An unrestricted HTTP reader would duplicate host policy and bypass tool controls
 ## Consequences
 
 Page hosts can receive requests. Unavailable pages remain unverified leads. An excerpt cannot prove a claim.
+
+For common factual attributes require topical vocabulary beyond the named entity, allowing synonyms.

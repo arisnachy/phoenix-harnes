@@ -500,3 +500,12 @@ describe('topical discovery', () => {
     expect(result.sources.map(s => s.title)).toEqual(['Tecnología local'])
   })
 })
+
+it('requires the requested attribute beyond a matching place or company name', async () => {
+  const provider = new FreeSearchProvider({ engines: ['wikipedia'], fetcher: async () => Response.json({ query: { search: [
+    { title: 'Lotería de República Dominicana', snippet: 'República Dominicana, resultados del día' },
+    { title: 'Demografía de la República Dominicana', snippet: 'Habitantes de República Dominicana' },
+  ] } }) })
+  const result = await provider.search({ query: 'población de República Dominicana' })
+  expect(result.sources.map(s => s.title)).toEqual(['Demografía de la República Dominicana'])
+})
