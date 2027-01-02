@@ -9,7 +9,7 @@ import { defineTool } from '@phoenix-ai/dsh-tools'
 import { projectGnosisMemory } from './gnosis-memory.ts'
 import { localSemanticCandidates, localSemanticRecall } from './local-semantic-recall.ts'
 import type {} from '@phoenix-ai/dsh-system-prompt'
-import type {} from '@phoenix-ai/dsh-session-learning'
+import { requestedFactSubject } from '@phoenix-ai/dsh-session-learning'
 import type { CognitiveMemoryKind, CognitiveMemoryLayer } from '@phoenix-ai/dsh-session-learning'
 import { filterAdaptiveSearchHits, installAdaptiveLearning } from './adaptive.ts'
 import { ExperienceLearningEngine, experienceMemoryInput } from './experience.ts'
@@ -288,15 +288,28 @@ export function apply(ctx: Context, config: Config): void {
       // Memory is a cold, durable index, not a permanent prompt attachment.
       // Only an explicit prior-context cue opens it. Learned procedures have
       // their own matching gate below and the model can call memory_search.
-      if (currentMessage === undefined || !requestsPriorMemory(currentMessage)) return ''
+      if (currentMessage === undefined) return ''
+      const subject = requestedFactSubject(currentMessage)
+      if (subject) {
+        const projectId = projectForAssembly(assembly)
+        const sessionId = taskSession(assembly)
+        if (!sessionId) return ''
+        const facts = ctx.learningMemory.recallCognitive({
+          subject, promptOnly: true, layers: ['semantic'], limit: 1,
+          ...projectId === undefined ? {} : { projectId },
+        })
+        return formatRecentMemoryContext(facts.filter(({ record }) =>
+          record.projectId === projectId && record.provenance.sourceEventType === 'user/message' && record.value,
+        ).map(({ record }) => ({ ...record, summary: subject + ' = ' + record.value })))
+      }
+      if (!requestsPriorMemory(currentMessage)) return ''
       const prior = tasks.resolvedReference(taskSession(assembly))
       const why = decisionReason(currentMessage)
       const query = why ? currentMessage : prior?.task.text ?? currentMessage
       const projectId = projectForAssembly(assembly)
-      const scoped = (hit: { record: { projectId?: string } }): boolean =>
-        hit.record.projectId === undefined || hit.record.projectId === projectId
+      const scoped = (hit: { record: { projectId?: string } }): boolean => hit.record.projectId === projectId
       const relevant = ctx.learningMemory.recallCognitive({
-        query,
+        query, promptOnly: true,
         limit: 12,
         layers: ['semantic', 'procedural', 'episodic'],
         ...projectId === undefined ? {} : { projectId },
@@ -312,7 +325,7 @@ export function apply(ctx: Context, config: Config): void {
           : requestsPriorPreference(currentMessage) ? 'preference' : undefined
         if (kind !== undefined) {
           selected.push(...ctx.learningMemory.recallCognitive({
-            kind, limit: 2,
+            kind, limit: 2, layers: ['semantic', 'episodic'], promptOnly: true,
             ...projectId === undefined ? {} : { projectId },
           }).filter(scoped))
         }
@@ -334,10 +347,11 @@ export function apply(ctx: Context, config: Config): void {
     text: (assembly) => {
       const currentMessage = userTextForAssembly(assembly)
       const sessionId = taskSession(assembly)
-      if (currentMessage === undefined || sessionId === undefined || requestsPriorMemory(currentMessage)) return ''
+      if (currentMessage === undefined || sessionId === undefined || requestsPriorMemory(currentMessage)
+        || requestedFactSubject(currentMessage)) return ''
       const projectId = projectForAssembly(assembly)
       const hits = ctx.learningMemory.recallCognitive({
-        query: currentMessage, limit: 12, layers: ['semantic'],
+        query: currentMessage, limit: 12, layers: ['semantic'], promptOnly: true,
         ...projectId === undefined ? {} : { projectId },
       }).filter(hit => isRelevantUserGuidance(hit.record, currentMessage, sessionId, projectId))
       return formatRecentMemoryContext(hits.slice(0, 3))
@@ -632,7 +646,8 @@ function requestsPriorMemory(text: string): boolean {
       ' ',
     )
     : request
-  return /\b(?:recuerd\p{L}*|record\p{L}*|memoria|recordatorio|anterior\p{L}*|previo\p{L}*|antes)\b/iu.test(normalized)
+  return /\b(?:como se llama|cual era el nombre|que habiamos|te acuerdas|me dijiste|donde nos quedamos)\b/u.test(normalized)
+    || /\b(?:recuerd\p{L}*|record\p{L}*|memoria|recordatorio|anterior\p{L}*|previo\p{L}*|antes)\b/iu.test(normalized)
     || /\b(?:pasado|histor\p{L}*|habia|dijiste|dije|elegiste|escogiste|elegimos|guardad\p{L}*)\b/iu.test(normalized)
     || /\b(?:preferencias?|costumbre\p{L}*|usual|siempre|repetimos|funciono|funcionaba)\b/iu.test(normalized)
     || /\b(?:remember|recall|memory|before|previous|earlier|last time|used to|usually|history)\b/iu.test(normalized)

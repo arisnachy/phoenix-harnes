@@ -156,3 +156,73 @@ describe('durable experiential recall across restart', () => {
     expect(cold).not.toContain('Verify the actual working directory')
   })
 })
+
+it('recalls independent facts, current corrections and reasons after a restart without unrelated disclosures', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'phoenix-fact-restart-'))
+  roots.push(root)
+  const path = join(root, 'memory.jsonl')
+  const first = await createRuntime(path)
+  const session = first.ctx.sessions.create(SessionId('original'), { meta: { cwd: '/workspace/atlas' } })
+  for (const text of [
+    'Me llamo Daniela.',
+    'Mi perro se llama Cobre.',
+    'Mi perro se llama Nube.',
+    'Recuerda que mi color favorito es turquesa.',
+    'Recuerda que mi ciudad favorita es Lima.',
+    'Elegimos la paleta ámbar porque evita el parpadeo al atardecer.',
+    '¿Recuerdas cómo se llama mi perro?',
+  ]) {
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text }], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+  }
+  await first.ctx.learningMemory.ready()
+  await first.stop()
+  const { ctx } = await createRuntime(path)
+  const next = ctx.sessions.create(SessionId('new-chat'), { meta: { cwd: '/workspace/atlas' } })
+  const other = ctx.sessions.create(SessionId('unrelated'), { meta: { cwd: '/workspace/other' } })
+  const ask = async (incomingUserText: string, owner = next) => renderContextSnapshot(await ctx.systemPrompt.assemble({
+    agent: { id: String(owner.id), session: owner }, incomingUserText, requestProvider: 'phoenix-local',
+  } as never))
+  const who = await ask('¿Cómo me llamo?')
+  expect(who).toContain('Daniela')
+  expect(who).not.toMatch(/Cobre|Nube|turquesa|Lima/u)
+  const pet = await ask('¿Cómo se llama mi perro?')
+  expect(pet).toContain('Nube')
+  expect(pet).not.toMatch(/Cobre|Daniela|turquesa|Lima/u)
+  const color = await ask('¿Cuál es mi color favorito?')
+  expect(color).toContain('turquesa')
+  expect(color).not.toMatch(/Lima|Nube/u)
+  expect(await ask('¿Cuál es mi ciudad favorita?')).toContain('Lima')
+  expect(await ask('¿Por qué elegimos la paleta ámbar?')).toContain('evita el parpadeo')
+  expect(await ask('¿Cómo me llamo?', other)).not.toContain('Daniela')
+  expect(await ask('Hola')).not.toContain('<phoenix-memory>')
+})
+
+it('isolates unassigned chats from the last active project and drops forgotten values immediately', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'phoenix-private-recall-'))
+  roots.push(root)
+  const { ctx } = await createRuntime(join(root, 'memory.jsonl'))
+  const session = ctx.sessions.create(SessionId('unassigned'), { meta: {} })
+  for (const text of ['Mi nombre es Ana María.', 'No guardes que mi nombre es Marta.', '¿Mi nombre es Eva?']) {
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text }], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+  }
+  const owner = ctx.sessions.create(SessionId('owner'), { meta: { cwd: '/workspace/other' } })
+  owner.append('user/message', createUserMessage({
+    content: [{ type: 'text', text: 'Mi nombre es Rocío.' }], source: { kind: 'user' },
+  }), { surfaceOp: 'append' })
+  await ctx.learningMemory.ready()
+  const next = ctx.sessions.create(SessionId('second'), { meta: {} })
+  const ask = async () => renderContextSnapshot(await ctx.systemPrompt.assemble({
+    agent: { id: String(next.id), session: next }, incomingUserText: '¿Recuerdas cómo me llamo?',
+  } as never))
+  const answer = await ask()
+  expect(answer).toContain('Ana María')
+  expect(answer).not.toMatch(/Marta|Eva|Rocío/u)
+  const record = ctx.learningMemory.allCognitiveRecords().find(r => r.subject === 'user.identity.name' && !r.projectId)
+  if (!record) throw Error('Missing test fact')
+  await ctx.learningMemory.forgetCognitive(record.id)
+  expect(await ask()).not.toMatch(/Ana María|Marta|Eva|Rocío/u)
+})

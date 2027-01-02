@@ -180,7 +180,7 @@ export class LearningMemoryService extends Service {
    * @returns Ranked active cognitive memory hits.
    */
   recallCognitive(query: Omit<CognitiveMemoryQuery, 'limit'> & { limit?: number } = {}): CognitiveMemoryHit[] {
-    const project = query.projectId ?? this.currentProject
+    const project = query.projectId ?? (query.promptOnly ? undefined : this.currentProject)
     const limit = query.limit ?? 20
     const scoped = {
       ...query,
@@ -457,9 +457,11 @@ interface Observation {
 function cognitiveObservationFor(session: Session, event: SessionEvent): CognitiveMemoryInput {
   const content = eventText(event)
   // An assistant saying "prefiero" must never become a user preference.
-  const durable = event.type === 'user/message' && event.data.source.kind === 'user'
-    ? durableFact(content)
-    : undefined
+  const authored = event.type === 'user/message' && event.data.source.kind === 'user'
+    && session.header.origin !== 'subagent' && eligibleStatement(content)
+  const decided = authored && /^(?:decidimos|elegimos|escogimos|acordamos|optamos por|we (?:chose|decided|agreed))\s+/iu.test(content)
+    && content.length <= 420
+  const durable = authored && !decided ? durableFact(content) : undefined
   const projectId = projectIdFor(session)
   const entities = entitiesFor(content, projectId, event.type)
   const error = isErrorEvent(event, content)
@@ -470,11 +472,11 @@ function cognitiveObservationFor(session: Session, event: SessionEvent): Cogniti
     || error
     || /\b(?:strategy|workflow|skill|estrategia|flujo|habilidad)\b/iu.test(content)
   const layers: CognitiveMemoryLayer[] = ['autobiographical', 'working', 'episodic', 'temporal']
-  if (durable !== undefined) layers.push('semantic')
+  if (durable !== undefined || decided) layers.push('semantic')
   if (procedural) layers.push('procedural')
   if (prospective) layers.push('prospective')
   if (entities.length > 0) layers.push('associative')
-  const kind: CognitiveMemoryKind = durable !== undefined
+  const kind: CognitiveMemoryKind = decided ? 'decision' : durable !== undefined
     ? 'preference'
     : prospective ? 'pending'
       : error ? 'error'
@@ -491,10 +493,10 @@ function cognitiveObservationFor(session: Session, event: SessionEvent): Cogniti
     sourceEventType: event.type,
     occurredAt: event.time,
     ...projectId === undefined ? {} : { projectId },
-    ...durable === undefined ? {} : { subject: durable.subject, value: durable.value },
+    ...(durable ?? {}),
     entities,
-    confidence: durable === undefined ? error ? 0.9 : 0.7 : 0.95,
-    importance: durable === undefined ? prospective || error ? 0.9 : success ? 0.65 : 0.5 : 0.95,
+    confidence: durable || decided ? 0.95 : error ? 0.9 : 0.7,
+    importance: durable || decided ? 0.95 : prospective || error ? 0.9 : success ? 0.65 : 0.5,
   }
 }
 
@@ -600,10 +602,30 @@ function isSuccessEvent(event: SessionEvent): boolean {
   return event.type === 'tool/result' && event.data.message.content[0].isError !== true
 }
 
-function durableFact(text: string): { subject: string; value: string } | undefined {
-  const name = text.match(/\b(?:mi nombre es|my name is)\s+([\p{L}][\p{L}'-]{1,80})/iu)
+// A question about a memory must never become its replacement value.
+function eligibleStatement(text: string): boolean {
+  if (/[¿?]/u.test(text) || sanitize(text) !== text || /\[redacted/iu.test(text)) return false
+  if (/\b(?:no (?:lo )?(?:guardes|recuerdes|memorices)|olvida|do not (?:save|remember)|don't remember)\b/iu.test(text)) return false
+  return !/\b(?:contraseña|contrasena|clave|password|secret|token|passcode|pin|api[_ -]?key)\b/iu.test(text)
+}
+
+function durableFact(text: string): { subject?: string; value: string } | undefined {
+  const direct = text.replace(/^(?:(?:recuerda|no olvides) que |remember (?:that )?|corrección[: ,]+|ahora )/iu, '')
+  const fullName = direct.match(/^(?:mi nombre es|me llamo|my name is)\s+([\p{L}'-]+(?: [\p{Lu}][\p{L}'-]+){0,3})[.!]?$/iu)
+  if (fullName?.[1] && !/\b(?:y|and|pero|but|soy|vivo|trabajo)\b/iu.test(fullName[1])) {
+    return { subject: 'user.identity.name', value: fullName[1] }
+  }
+  const name = direct.match(/^(?:(?:hola|hi)[, !]+)?(?:mi nombre es|me llamo|my name is)\s+([\p{L}][\p{L}'-]{1,80})/iu)
   if (name?.[1] !== undefined) return { subject: 'user.identity.name', value: name[1] }
-  const style = text.match(/\b(?:prefiero|i prefer|quiero respuestas?)\s+(?:(?:respuestas?|answers?)\s+)?([^.!?\n]{2,160})/iu)
+  const home = direct.match(/^(?:vivo en|i live in)\s+([\p{L} '-]{2,60})[.!]?$/iu)
+  if (home?.[1]) return { subject: 'user.identity.home', value: home[1] }
+  const labelled = direct.match(/^(?:mi|my) ([\p{L} -]{2,48}?) (?:se llama|es|is called|is) ([^.!?\n]{1,120})[.!]?$/iu)
+  if (labelled?.[1] && labelled[2]) {
+    const key = factLabel(labelled[1])
+    if (key) return { subject: key, value: labelled[2].trim() }
+  }
+  const style = text.match(/\b(?:prefiero|i prefer|quiero)\s+(?:respuestas?|answers?)\s+([^.!?\n]{2,160})/iu)
+    ?? text.match(/\b(?:prefiero|i prefer)\s+((?:breve|concise|short|detailed)\b[^.!?\n]{0,140})/iu)
   if (style?.[1] !== undefined) {
     const value = /\b(?:concise|short|breve|corto|corta)\b/iu.test(style[1])
       ? 'short'
@@ -615,8 +637,34 @@ function durableFact(text: string): { subject: string; value: string } | undefin
   if (mentionsSandbox && signalsImportance) {
     return { subject: 'user.preference.sandbox', value: text.slice(0, 240) }
   }
-  if (isDurableUserSignal(text)) return { subject: 'user.preference.general', value: text.slice(0, 240) }
+  // Independent notes are not mutually exclusive facts. A shared subject
+  // would silently supersede every earlier note on the next unrelated write.
+  if (isDurableUserSignal(text)) return { value: text.slice(0, 240) }
   return undefined
+}
+
+function factLabel(label: string): string | undefined {
+  const key = label.toLowerCase().normalize('NFKD').replace(/\p{Diacritic}/gu, '').trim()
+  if (key === 'nombre' || key === 'name') return 'user.identity.name'
+  const known = /^(?:perro|gato|mascota|dog|cat|pet|profesion|profession|proyecto|project|[\p{L} -]+ favorit[oa]|favou?rite [\p{L} -]+)$/u
+  if (!known.test(key)) {
+    return undefined
+  }
+  return 'user.preference.fact.' + key.replace(/\s+/gu, '_')
+}
+
+/**
+ * Resolve a direct question to the same subject used when the user taught it.
+ * @param text - Current human request.
+ * @returns Exact subject, or undefined for ordinary topical recall.
+ */
+export function requestedFactSubject(text: string): string | undefined {
+  const query = text.toLowerCase().normalize('NFKD').replace(/\p{Diacritic}/gu, '').trim()
+    .replace(/^[¿\s]*(?:recuerdas |sabes |te acuerdas de |do you remember |do you know )?/u, '').replace(/[.?!\s]+$/u, '')
+  if (query === 'donde vivo' || query === 'where do i live') return 'user.identity.home'
+  if (query === 'como me llamo') return 'user.identity.name'
+  const match = /^(?:(?:como se llama|cual es|que es) mi |what(?:'s| is) my )([\p{L} -]{2,48})$/u.exec(query)
+  return match?.[1] ? factLabel(match[1]) : undefined
 }
 
 function projectIdFor(session: Session): string | undefined {
@@ -655,7 +703,12 @@ function observationFor(session: Session, event: SessionEvent): Observation | un
     case 'user/message': {
       const text = messageText(event.data)
       if (text === undefined) return undefined
-      if (isDurableUserSignal(text)) {
+      if (
+        session.header.origin !== 'subagent'
+        && event.data.source.kind === 'user'
+        && eligibleStatement(text)
+        && isDurableUserSignal(text)
+      ) {
         return observation(session, event, 'preference', `User preference: ${text}`, 0.95)
       }
       return observation(session, event, 'interaction', `User interaction: ${text}`, 0.7)
@@ -712,7 +765,7 @@ function messageText(value: unknown): string | undefined {
   const content = (value as { content?: unknown }).content
   if (!Array.isArray(content)) return undefined
   const parts = content.flatMap((part: unknown) => {
-    if (typeof part !== 'object' || part === null || !('text' in part)) return []
+    if (typeof part !== 'object' || part === null || !('text' in part) || !('type' in part) || part.type !== 'text') return []
     const text = (part as { text?: unknown }).text
     return typeof text === 'string' ? [text] : []
   })

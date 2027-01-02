@@ -277,3 +277,29 @@ it('never returns a warmed record outside its project or after forgetting and re
   await db.load()
   expect(db.recall(query)).toEqual([])
 })
+
+it('ranks usable evidence before the prompt limit without losing explicit history search or reviving deleted facts', async () => {
+  const db = await ledger()
+  const query = { query: 'concise', projectId: 'phoenix', promptOnly: true, limit: 1 }
+  const preference = await db.remember(input())
+  for (let i = 0; i < 16; i++) {
+    const { subject: _subject, ...row } = input({
+      kind: 'conversation', layers: ['episodic'], eventSeq: 10 + i, occurredAt: 200 + i,
+      confidence: 1, importance: 1, sourceEventType: 'assistant/message',
+    })
+    await db.remember(row)
+  }
+  expect(db.recall(query)[0]?.record.id).toBe(preference.id)
+  expect(db.search({ ...query, promptOnly: false })[0]?.record.kind).toBe('conversation')
+  const corrected = await db.remember(input({
+    eventSeq: 30, occurredAt: 400, value: 'long', summary: 'Detailed', content: 'Detailed',
+  }))
+  await db.remember(input({ eventSeq: 31, occurredAt: 300 }))
+  const bySubject = { projectId: 'phoenix', promptOnly: true, subject: 'user.preference.response_style' }
+  expect(db.recall(bySubject).map(h => h.record.id)).toEqual([corrected.id])
+  await db.forget(corrected.id)
+  await db.load()
+  await db.remember(input({ eventSeq: 30, occurredAt: 400, subject: 'user.preference.general' }))
+  expect(db.recall(bySubject)).toEqual([])
+  expect(db.recall(query)).toEqual([])
+})
