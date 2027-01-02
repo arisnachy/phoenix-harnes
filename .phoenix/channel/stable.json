@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "00699b1b9495b872b9e3e069295318f4b2ec01ed",
-  "publishedAt": "2027-01-02T18:56:37Z",
+  "sourceCommit": "ebde3e19cd80056ed0b6693a77f862cb46038869",
+  "publishedAt": "2027-01-02T19:44:59Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,17 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "ebde3e19cd80056ed0b6693a77f862cb46038869",
+      "publishedAt": "2027-01-02T19:44:59Z",
+      "summary": "Merge pull request #2951 from arisnachy/fix/mobile-canvas-copy-0102",
+      "prNumber": 2951,
+      "changes": [
+        "Package signed Mobile 0.32 with mixed native panels and chat copy actions",
+        "fix: page public chat history on demand under session.read and pin Mobile 0.32"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "00699b1b9495b872b9e3e069295318f4b2ec01ed",
       "publishedAt": "2027-01-02T18:56:37Z",
@@ -1559,17 +1570,6 @@
       "changes": [
         "fix(local): recover resident context admission without reducing intelligence (#2629)",
         "fix(context): prevent updater diagnostic replay and expose actual prompt attribution (#2630)"
-      ],
-      "changesTruncated": false
-    },
-    {
-      "sha": "93318a8a8c6e8c8417ae7fc14f9c2dd02a1b2bca",
-      "publishedAt": "2026-12-11T00:15:10Z",
-      "summary": "Merge pull request #2631 from arisnachy/promotion/main-8360f31f190800158fd17d2e5cbf8519e9185703",
-      "prNumber": 2631,
-      "changes": [
-        "fix(ollama): preserve resident KV and deterministic native tool catalog (#2626)",
-        "fix(local): remove startup benchmark delays and retain live Ollama residency (#2628)"
       ],
       "changesTruncated": false
     }
