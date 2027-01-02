@@ -23,7 +23,7 @@ function record(value: unknown): asserts value is Record<string, unknown> {
 }
 
 export interface VoiceFrame { kind: 'voice.frame' | 'voice.note'; stream: string; sequence: number; pcm: string; end: boolean; call?: string }
-type Command = { kind: 'session.stop' | 'chat.activity' } | { kind: 'session.read'; noticesOnly?: true; notificationsOnly?: true; notificationPreviewSeq?: number; includeNotificationCursor?: true; routeProbe?:string; routeAck?:string } | { kind: 'voice.cancel' | 'voice.start' | 'voice.end'; call?: string }
+type Command = { kind: 'session.stop' | 'chat.activity' } | { kind: 'session.read'; copyBefore?: number; noticesOnly?: true; notificationsOnly?: true; notificationPreviewSeq?: number; includeNotificationCursor?: true; routeProbe?:string; routeAck?:string } | { kind: 'voice.cancel' | 'voice.start' | 'voice.end'; call?: string }
   | { kind:'voice.next'; expected?:number; batch?:true; call?:string } | { kind: 'chat.send'; text: string } | VoiceFrame
   | { kind:'voice.speak'; seq:number; call?:string }
   | { kind:'attachment.read'; id:string; offset:number }
@@ -63,6 +63,11 @@ export function parseCommand(value: unknown): Command {
     }
     check(typeof value.routeAck==='string'&&/^[a-zA-Z0-9_-]{43}$/u.test(value.routeAck))
     return { kind,routeAck:value.routeAck }
+  }
+  if (kind === 'session.read' && 'copyBefore' in value) {
+    const cursor = value.copyBefore
+    check(Object.keys(value).length === 2 && typeof cursor === 'number' && Number.isSafeInteger(cursor) && cursor >= 0)
+    return { kind, copyBefore: cursor }
   }
   if (kind === 'session.read' && 'notificationPreviewSeq' in value) {
     const seq = value.notificationPreviewSeq

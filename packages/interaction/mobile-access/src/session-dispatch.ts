@@ -185,13 +185,16 @@ export function sessionDispatch(
       & Partial<NonNullable<ReturnType<typeof projectDelivery>>>
     const messages: VisibleMessage[] = []
     const events=agent.session.events
+    const before = input.command.copyBefore
+    const exporting = before !== undefined
+    const limit = exporting ? 25 : 100
     const webArtifacts=readMedia?webArtifactsForSession(events,visible):undefined
     if(webTransfer&&!Array.from(webArtifacts?.values()??[]).some(entry=>entry.ref===webTransfer?.ref))clearTransfer()
     const answerProgress=projectAnswerProgress(events,visible)
     // Tool calls and non-public events must not evict the actual conversation.
-    for (let i=events.length-1;i>=0&&messages.length<100;i--) {
+    for (let i=events.length-1;i>=0&&messages.length<limit;i--) {
       const row=events[i]
-      if(!row)continue
+      if(!row || (before && row.seq >= before))continue
       if (!visible.has(row.seq)) continue
       const media = readMedia ? [...mediaForSession([row],visible).values()] : []
       if (row.type === 'tool/result') {
@@ -209,7 +212,7 @@ export function sessionDispatch(
       const transport=human&&'clientTransport' in row.data.source ? row.data.source.clientTransport : undefined
       const origin=transport==='phoenix-mobile'?'android':transport==='host-rpc'?'host':undefined
       const publicProgress=answerProgress.get(row.seq)
-      const canvas = row.type === 'assistant/message' ? projectAssistantCanvas(text) : undefined
+      const canvas = !exporting && row.type === 'assistant/message' ? projectAssistantCanvas(text) : undefined
       if (canvas) {
         messages.push({ seq:row.seq,role:'delivery',...canvas,...(publicProgress?{ publicProgress }:{}),voiceEligible:!!spokenDelivery(canvas),...(media.length?{ media }:{}) })
         continue
@@ -219,6 +222,18 @@ export function sessionDispatch(
         ...(publicProgress?{ publicProgress }:{}),
         seq: row.seq, role: human ? 'user' : 'assistant', ...(origin?{ origin }:{}), text, ...(media.length?{ media }:{}),
       })
+    }
+    if (exporting) {
+      const page: VisibleMessage[] = []
+      let size = 0
+      for (const message of messages) {
+        const length = JSON.stringify(message).length
+        if (page.length && size + length > 60000) break
+        page.push(message)
+        size += length
+      }
+      const more = page.length < messages.length || messages.length === limit
+      return { copyPage: page.reverse(), copyBefore: more ? page[0]?.seq ?? 0 : 0 }
     }
     const progress = projectProgress(agent.session.events, agent.status)
     return { status: agent.status, messages:messages.reverse(), ...(progress ? { progress } : {}),

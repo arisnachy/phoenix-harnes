@@ -102,6 +102,86 @@ public final class MainActivity extends Activity {
         v.setMinHeight(dp(48)); v.setStateListAnimator(null);
         return v;
     }
+    private boolean copying;
+    private String exportText;
+    private static final int EXPORT_CHAT=8391;
+    private void feedback(String key){Toast.makeText(this,MobileLocale.text(key),Toast.LENGTH_SHORT).show();}
+    static String messageBody(JSONObject row){
+        StringBuilder text=new StringBuilder();
+        if(!row.optString("title").isEmpty())text.append(row.optString("title")).append("\n");
+        text.append(row.optString("text"));
+        JSONArray figures=row.optJSONArray("figures");
+        for(int i=0;figures!=null&&i<figures.length();i++){
+            JSONObject figure=figures.optJSONObject(i);
+            if(figure==null)continue;
+            text.append("\n").append(figure.optString("title"));
+            JSONArray rows=figure.optJSONArray("rows");
+            for(int r=-1;rows!=null&&r<rows.length();r++){
+                JSONArray values=r<0?figure.optJSONArray("labels"):rows.optJSONArray(r);
+                if(values==null)continue;
+                text.append("\n");
+                for(int c=0;c<values.length();c++)text.append(c==0?"":"\t").append(values.optString(c));
+            }
+            for(String key:new String[]{"caption","source","note"})if(figure.has(key))text.append("\n").append(figure.optString(key));
+        }
+        JSONArray media=row.optJSONArray("media");
+        for(int i=0;media!=null&&i<media.length();i++){
+            JSONObject attachment=media.optJSONObject(i);
+            if(attachment!=null)text.append("\n[").append(attachment.optString("name",attachment.optString("mediaType",""))).append("]");
+        }
+        return text.toString();
+    }
+    private void copyPublic(String value){
+        if(value.isEmpty()){feedback("Sin texto para copiar");return;}
+        if(value.length()<=300000)try{
+            android.content.ClipData clip=android.content.ClipData.newPlainText("PHOENIX",value);
+            PersistableBundle flags=new PersistableBundle();
+            flags.putBoolean("android.content.extra.IS_SENSITIVE",true);
+            clip.getDescription().setExtras(flags);
+            ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(clip);
+            feedback("Texto copiado");return;
+        }catch(RuntimeException ignored){}
+        new AlertDialog.Builder(this).setMessage(MobileLocale.text("El texto supera el portapapeles. ¿Guardar completo como archivo?"))
+            .setNegativeButton(android.R.string.cancel,null).setPositiveButton(android.R.string.ok,(d,w)->{
+                exportText=value;
+                android.content.Intent save=new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("text/plain")
+                    .putExtra(android.content.Intent.EXTRA_TITLE,"PHOENIX.txt");
+                try{startActivityForResult(save,EXPORT_CHAT);}catch(RuntimeException unavailable){exportText=null;feedback("No se pudo guardar");}
+            }).show();
+    }
+    private void copyChat(){
+        if(copying)return;
+        final int generation=epoch;
+        final String binding=prefs.getString("target","");
+        copying=true;
+        feedback("Preparando conversación…");
+        attachmentWorker.execute(()->{
+            try{
+                java.util.ArrayDeque<String> pages=new java.util.ArrayDeque<>();
+                long before=0;
+                do{
+                    if(!active||generation!=epoch||!binding.equals(prefs.getString("target","")))throw new IllegalStateException();
+                    JSONObject response=channel.request(new JSONObject().put("kind","session.read").put("copyBefore",before));
+                    JSONArray page=response.getJSONArray("copyPage");
+                    long next=response.getLong("copyBefore");
+                    if(next<0||(next>0&&(page.length()==0||(before>0&&next>=before))))throw new IllegalStateException();
+                    StringBuilder section=new StringBuilder();
+                    for(int i=0;i<page.length();i++){
+                        JSONObject row=page.getJSONObject(i);
+                        String body=messageBody(row);
+                        if(body.isEmpty())continue;
+                        section.append("user".equals(row.optString("role"))?MobileLocale.text("Tú"):"PHOENIX").append("\n").append(body).append("\n\n");
+                    }
+                    pages.addFirst(section.toString());
+                    before=next;
+                }while(before>0);
+                String full=String.join("",pages);
+                ui.post(()->{if(active&&generation==epoch&&binding.equals(prefs.getString("target","")))copyPublic(full);});
+            }catch(Exception failure){ui.post(()->{if(active&&generation==epoch)feedback("No se pudo copiar todo. Comprueba la conexión y actualiza Desktop.");});}
+            finally{ui.post(()->copying=false);}
+        });
+    }
     private void notice(String s) { status.setText(s); }
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -268,6 +348,7 @@ public final class MainActivity extends Activity {
             stop.setVisibility(View.GONE);
             options.setOnClickListener(v -> {
                 PopupMenu menu=new PopupMenu(this,options);
+                menu.getMenu().add(MobileLocale.text("Copiar conversación completa")).setOnMenuItemClickListener(item->{copyChat();return true;});
                 menu.getMenu().add(screenCaptureAllowed?MobileLocale.text("Proteger capturas"):MobileLocale.text("Permitir capturas")).setOnMenuItemClickListener(item->{toggleScreenCapture();return true;});
                 menu.getMenu().add(MobileLocale.text("Interrumpir con voz · experimental")).setCheckable(true)
                     .setChecked(prefs.getBoolean("duplex",false)).setOnMenuItemClickListener(item->{
@@ -353,6 +434,19 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==EXPORT_CHAT){
+            final String value=exportText;exportText=null;
+            if(result==RESULT_OK&&value!=null&&data!=null&&data.getData()!=null){
+                android.net.Uri uri=data.getData();
+                attachmentWorker.execute(()->{
+                    try(java.io.OutputStream stream=getContentResolver().openOutputStream(uri,"wt")){
+                        stream.write(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }catch(Exception error){ui.post(()->feedback("No se pudo guardar"));return;}
+                    ui.post(()->feedback("Archivo guardado"));
+                });
+            }
+            return;
+        }
         if(request==PhoneTools.PHOTO||request==PhoneTools.DOCUMENT){
             if(result!=RESULT_OK||data==null||data.getData()==null||!prefs.contains("target"))return;
             android.net.Uri selected=data.getData();
@@ -867,7 +961,16 @@ public final class MainActivity extends Activity {
                 boolean delivery = "delivery".equals(row.optString("role"));
                 TextView author=label(delivery ? row.optString("title") : mine ? ("android".equals(row.optString("origin"))?MobileLocale.text("Tú · Android"):"host".equals(row.optString("origin"))?MobileLocale.text("Tú · Host"):MobileLocale.text("Tú")) : "PHOENIX",delivery ? 18 : 12,mine ? GRAY : FIRE,true);
                 author.setGravity(mine?Gravity.END:Gravity.START);
-                author.setPadding(dp(4),dp(14),dp(4),dp(4));feed.addView(author);
+                author.setPadding(dp(4),dp(14),dp(4),dp(4));
+                LinearLayout byline=new LinearLayout(this);
+                byline.setGravity(Gravity.CENTER_VERTICAL);
+                byline.addView(author,new LinearLayout.LayoutParams(0,-2,1));
+                TextView copy=label(MobileLocale.text("Copiar"),12,FIRE,true);
+                copy.setPadding(dp(12),dp(14),dp(6),dp(8));
+                copy.setContentDescription(MobileLocale.text("Copiar mensaje completo"));
+                copy.setOnClickListener(v->copyPublic(messageBody(row)));
+                byline.addView(copy);
+                feed.addView(byline,new LinearLayout.LayoutParams(-1,-2));
                 if(!mine)completedProgress(row.optJSONObject("publicProgress"));
                 String messageText=row.optString("text");
                 if(!messageText.isEmpty()){
