@@ -105,7 +105,7 @@ describe('ui-settings-general apply', () => {
     await fiber.await()
     expect(generalEntry(b.slots)).toBeDefined()
     expect(b.slots.entries('settings.action')).toEqual([])
-    expect(b.slots.entries('settings.section').some(e => ['mobile', 'personal-memory'].includes(e.options.id))).toBe(false)
+    expect(b.slots.entries('settings.section').some(e => e.options.id === 'mobile' || e.options.id === 'personal-memory')).toBe(false)
     expect(b.settingsDescribe).not.toHaveBeenCalled()
     await fiber.dispose()
   })
