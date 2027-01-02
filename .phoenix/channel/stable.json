@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "e507e12727af1a162a2fefd296adbd5fb59818ce",
-  "publishedAt": "2027-01-02T15:21:30Z",
+  "sourceCommit": "00699b1b9495b872b9e3e069295318f4b2ec01ed",
+  "publishedAt": "2027-01-02T18:56:37Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "00699b1b9495b872b9e3e069295318f4b2ec01ed",
+      "publishedAt": "2027-01-02T18:56:37Z",
+      "summary": "Merge pull request #2950 from arisnachy/fix/mobile-search-canvas-0102",
+      "prNumber": 2950,
+      "changes": [
+        "Render read-only native canvas metrics on Android and package signed Mobile 0.31",
+        "fix: recover deep research past HTML headers, select dated news articles and pin Mobile 0.31",
+        "fix: cite safe same-origin search destinations and track missing reads per question"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "e507e12727af1a162a2fefd296adbd5fb59818ce",
       "publishedAt": "2027-01-02T15:21:30Z",
@@ -1558,18 +1570,6 @@
       "changes": [
         "fix(ollama): preserve resident KV and deterministic native tool catalog (#2626)",
         "fix(local): remove startup benchmark delays and retain live Ollama residency (#2628)"
-      ],
-      "changesTruncated": false
-    },
-    {
-      "sha": "4a390d9bbab38adc15a21e1c35f699b934409a16",
-      "publishedAt": "2026-12-10T23:43:03Z",
-      "summary": "Merge pull request #2627 from arisnachy/promotion/main-aa7bf84729607e5631847430b53708d1b32c575f",
-      "prNumber": 2627,
-      "changes": [
-        "fix(ui): align collapsed sidebar workspace and search icons (#2622)",
-        "feat(local): private performance diagnostics and downloadable measurements (#2623)",
-        "fix(local): preserve full configured Kira identity and conversational personality (#2625)"
       ],
       "changesTruncated": false
     }
