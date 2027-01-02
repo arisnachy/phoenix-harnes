@@ -6514,7 +6514,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WebSearchRequest',
-    declaration: 'export interface WebSearchRequest {\n    readonly query: string;\n    readonly maxResults?: number;\n}',
+    declaration: 'export interface WebSearchRequest {\n    readonly query: string;\n    readonly maxResults?: number;\n    readonly collectionBudgetMs?: number;\n    readonly allowQueryExpansion?: boolean;\n}',
   },
   {
     name: 'WebSearchResult',

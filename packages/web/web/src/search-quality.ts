@@ -151,6 +151,7 @@ export function constrainSearchResult(query: string, result: WebSearchResult): W
 }
 
 /**
+ * Identify original query constraints that cannot be established locally.
  * @param query - Original query.
  * @returns True when a caller qualifier cannot be established locally.
  */
