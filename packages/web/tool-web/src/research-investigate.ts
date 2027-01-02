@@ -533,3 +533,19 @@ export async function readSearchPassages(
   exec.signal.throwIfAborted()
   return enriched
 }
+
+/**
+ * Suggest a single interactive fallback without issuing browser actions on the user's behalf.
+ * @param ctx - Tool registry.
+ * @param exec - Request scope.
+ * @param reads - Number of relevant pages read.
+ * @returns Recovery guidance only with both browser capabilities in scope.
+ */
+export function browserSearchRecovery(ctx: Context, exec: ToolRunContext, reads: number): string | undefined {
+  if (reads || !exec.agent || !ctx.tools.get('mcp__phoenix_browser__navigate', exec.agent)
+    || !ctx.tools.get('mcp__phoenix_browser__inspect_page', exec.agent)) return undefined
+  return 'Sin pasajes confirmados. Si faltan datos públicos, usa una vez Google Search en el navegador integrado '
+    + 'con navigate e inspect_page mediante sus contratos autorizados. Busca solo términos públicos sin datos privados. '
+    + 'Abre la fuente original y revisa el dato, la fecha y las unidades. No cites la portada ni el buscador. '
+    + 'Respeta CAPTCHA y permisos, no inicies sesión ni repitas la consulta. Si falta evidencia, indica qué faltó.'
+}
