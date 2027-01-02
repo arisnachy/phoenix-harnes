@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "1e88e96d079d805963307b33ee7db49e85ea4f66",
-  "publishedAt": "2027-01-02T04:52:37Z",
+  "sourceCommit": "ab629e69673a8116c6d0ce7b5079b28af077bb40",
+  "publishedAt": "2027-01-02T05:26:29Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "ab629e69673a8116c6d0ce7b5079b28af077bb40",
+      "publishedAt": "2027-01-02T05:26:29Z",
+      "summary": "Merge pull request #2940 from arisnachy/fix/scoped-click-native-20270102",
+      "prNumber": 2940,
+      "changes": [
+        "Recheck scoped Windows click target before native input",
+        "Distinguish Finix supervision from authorized mission execution",
+        "Count only pending discovery objectives as active missions"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "1e88e96d079d805963307b33ee7db49e85ea4f66",
       "publishedAt": "2027-01-02T04:52:37Z",
