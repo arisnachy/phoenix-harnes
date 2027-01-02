@@ -318,10 +318,12 @@ export async function investigateResearch(
         const host = sourceOwner(doc.url)
         const demographics = /\b(?:poblacion|population)\b/u.test(normalizeResearchText(evidenceQuestion))
           && /\b(?:demografia|demographics|censo|census|poblacion|population)\b/u.test(normalizeResearchText(doc.title))
-        return doc.relevanceScore + (demographics ? 50 : 0) + (currentlyRead.has(host) ? 0 : 30)
+        return doc.relevanceScore + (demographics ? 50 : 0)
           - (attemptsByHost.get(host) ?? 0) * 25
       }
-      return rank(b) - rank(a)
+      // Spend limited reads on another publisher before a second language edition.
+      const repeat = (doc: InvestigationDocument) => Number(currentlyRead.has(sourceOwner(doc.url)))
+      return repeat(a) - repeat(b) || rank(b) - rank(a)
     })
   }
 

@@ -90,3 +90,9 @@ it('requires technical topic qualifiers, not just a precise identity in download
   expect(hasResearchReadContext('find technical datasheet for ABC-123-X', 'ABC-123-X operating voltage and technical specifications')).toBe(true)
   expect(hasResearchReadContext('compare Orion II and Atlas III mission specifications', 'Atlas III mission specifications were reported')).toBe(true)
 })
+
+it('rejects maintenance placeholders but accepts articles about downtime', () => {
+  expect(isBlockedResearchBody('<title>Scheduled maintenance</title>')).toBe(true)
+  expect(isBlockedResearchBody('<h1>Sitio en mantenimiento</h1>')).toBe(true)
+  expect(isBlockedResearchBody('<title>Scheduled maintenance affects census portal</title>')).toBe(false)
+})

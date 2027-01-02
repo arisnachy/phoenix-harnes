@@ -223,6 +223,7 @@ export function isBlockedResearchBody(body: string): boolean {
   const start = body.slice(0, 8000)
     .replace(/"wgConfirmEditCaptchaNeededForGenericEdit"\s*:\s*"hcaptcha"/gu, '')
     .replace(/"wgConfirmEditHCaptchaSiteKey"/gu, '')
+  if (/(?:^|<(?:title|h1)\b[^>]*>)\s*(?:(?:website|site|service|sitio web|sitio|servicio)\s+)?(?:scheduled maintenance|under maintenance|temporarily unavailable|en mantenimiento|temporalmente no disponible)\s*[.!]?\s*(?:<\/(?:title|h1)>|$)/iu.test(start)) return true
   return /<title[^>]*>\s*(?:just a moment|captcha|access denied)/iu.test(start)
     || /cf-chl|g-recaptcha|hcaptcha|verify you are human|checking your browser|unusual traffic|robot verification/iu.test(start)
 }

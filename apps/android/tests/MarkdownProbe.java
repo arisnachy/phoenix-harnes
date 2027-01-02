@@ -36,13 +36,28 @@ public final class MarkdownProbe extends Instrumentation{
             last.layout(0,0,144,144);
             last.draw(new android.graphics.Canvas(android.graphics.Bitmap.createBitmap(144,144,android.graphics.Bitmap.Config.ARGB_8888)));
             last.performClick();
+            StringBuilder full=new StringBuilder();
+            View mixed=MobileMarkdown.render(getTargetContext(),"Inicio\n\n- Primer elemento\n- Segundo elemento\n\n| Fuente | Estado |\n|---|---|\n| Ejemplo | Confirmado |\n\nFin");
+            MainActivity.collectVisible(mixed,full,null,new int[2]);
+            if(!full.toString().contains("Primer elemento")||!full.toString().contains("Confirmado"))throw new AssertionError("Missing content");
+            TextView body=new TextView(getTargetContext());
+            body.setLayoutParams(new android.view.ViewGroup.LayoutParams(320,100));body.setTextIsSelectable(true);
+            body.setText(full,TextView.BufferType.SPANNABLE);
+            body.measure(View.MeasureSpec.makeMeasureSpec(320,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(100,View.MeasureSpec.EXACTLY));
+            body.layout(0,0,320,100);
+            int middle=full.indexOf("Segundo");
+            android.text.Selection.setSelection((android.text.Spannable)body.getText(),middle,middle+3);
+            for(int i=0;i<24;i++)MainActivity.extendSelection(body,true);
+            for(int i=0;i<24;i++)MainActivity.extendSelection(body,false);
+            if(body.getSelectionStart()!=0||body.getSelectionEnd()!=full.length()||body.getScrollY()<=0)
+                throw new AssertionError("Selection did not scroll through the complete response");
         });
         if(!copied.toString().equals(row.getString("text")))throw new AssertionError("Footer copied only part of the message");
         if(!MainActivity.messageBody(row).equals("Inicio\n\n**Fin**"))throw new AssertionError("Partial copy");
         if(bold<1||code<1||tables!=2||!value.contains("Diario")||!value.contains("Revisar fuente")||value.contains("**Correo")||value.contains("`gmail_send`")
             ||value.contains("ui_canvas")||!value.contains("Fuentes\n42")||!value.contains("Después")||!value.contains("ordinary"))
             throw new AssertionError("Markdown or native canvas regression");
-        result.putString("stream","Footer icon click, full message, native canvas metrics, ordinary JSON, Markdown, table and inert HTML verified");
+        result.putString("stream","Two-way selection, scroll, footer icon click, full message, native canvas metrics, ordinary JSON, Markdown, table and inert HTML verified");
         finish(-1,result);
     }catch(Throwable ex){result.putString("stream","FAIL: "+ex);finish(0,result);}
  }

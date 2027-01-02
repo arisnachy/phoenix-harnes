@@ -9,6 +9,10 @@ final class MobileLocale {
     private static volatile String current = supported(Locale.getDefault().getLanguage());
     private static final Map<String,String[]> STRINGS = new HashMap<>();
     static {
+        STRINGS.put("Seleccionar texto",new String[]{"Select text","选择文字"});
+        STRINGS.put("Todo",new String[]{"All","全部"});
+        STRINGS.put("Ampliar hacia arriba",new String[]{"Extend upwards","向上扩展"});
+        STRINGS.put("Ampliar hacia abajo",new String[]{"Extend downwards","向下扩展"});
         STRINGS.put("Copiar conversación completa",new String[]{"Copy entire conversation","复制整个对话"});
         STRINGS.put("Copiar",new String[]{"Copy","复制"});
         STRINGS.put("Copiar mensaje completo",new String[]{"Copy full message","复制完整消息"});
