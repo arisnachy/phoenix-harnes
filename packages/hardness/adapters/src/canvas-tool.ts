@@ -115,7 +115,7 @@ export function createPhoenixCanvasTool(reader?: AssetReader): ToolDefinition {
       purpose: { type: 'string', enum: ['website', 'mini-app'], description: 'Use website for a professional website preview that needs browser visual and functional QA; ordinary mini-apps retain fast completion.' },
       interactive: {
         type: 'boolean',
-        description: 'Whether inline JavaScript controls should run. Defaults to true.',
+        description: 'Defaults to true. For simulations and interactive controls set true: editable inputs must update actual local state and derived output, not just appearance.',
       },
       continueAfterDisplay: {
         type: 'boolean',

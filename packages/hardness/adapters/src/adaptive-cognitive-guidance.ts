@@ -4,6 +4,7 @@
 
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import { isContextualConversationFastPathText, isConversationalFastPathText } from '@phoenix-ai/dsh-agent'
+import { interactiveMiniAppIntent } from '@phoenix-ai/dsh-tools'
 
 /** Assembly values consumed by the adaptive cognitive-execution section. */
 export interface AdaptiveCognitiveAssembly {
@@ -199,11 +200,12 @@ export function renderAdaptiveCognitiveGuidance(
 ): string {
   if (workerAgent(assembly.agent)) return ''
   const { text, currentTurnFailed: failed } = turnSignals(assembly)
+  const interactive = interactiveMiniAppIntent(text)
   const request = normalize(text)
   const creative = (/\b(?:alternativas?|variantes?|original(?:es)?|creativ[oa]s?|creatividad)\b/u.test(request)
     || /\b(?:conceptos?|ideas|propuestas|innovador\w*|variations)\b/u.test(request))
     && /\b(?:dame|sugiere|inventa|imagina|busco|idea\w*|disen\w*|propon\w*|crea\w*|genera\w*|design|create)\b/u.test(request)
-  if (!text || (!creative && (isConversationalFastPathText(text) || isContextualConversationFastPathText(text)))) return ''
+  if (!text || (!interactive && !creative && (isConversationalFastPathText(text) || isContextualConversationFastPathText(text)))) return ''
 
   const needs = needsFor(text, failed)
   const toolGuideNeeded = cognitiveExecutionAvailable
@@ -229,7 +231,7 @@ export function renderAdaptiveCognitiveGuidance(
     || /\b(?:en segundo plano|durante horas|hasta terminar|cada dia|cada semana|persistente)\b/u.test(request)
     || /\b(?:background task|until complete|overnight|every day)\b/u.test(request)
   const connector = /\b(?:mcp|conectores?|connectors?|integraciones?)\b/u.test(request)
-  const website = /\b(?:pagina web|sitio web|web|landing page|website|webpage)\b/u.test(request)
+  const website = !interactive && /\b(?:pagina web|sitio web|web|landing page|website|webpage)\b/u.test(request)
     && /\b(?:crea(?:me|r)?|haz(?:me)?|hacer|disena(?:me|r)?|construye|build|create|design|make)\b/u.test(request)
     && !/\b(?:solo (?:el )?codigo|sin canvas|code only|without canvas|no crees|como crear|how to|repo(?:sitory)?)\b/u.test(request)
   const hints = planningHints(request)
@@ -240,11 +242,19 @@ export function renderAdaptiveCognitiveGuidance(
   const now = /\b(?:ahora|actualmente|en tiempo real|right now|currently|hora actual|que hora es)\b/u.test(request)
     || /\b(?:clima|temperatura|pronostico|weather|servicio)\b.*\b(?:hoy|today|actual|disponible|caido)\b/u.test(request)
   const physical = /\b(?:domotica|enchufe|sensor|bombilla|home assistant|smart plug|cable fisico)\b/u.test(request)
-  if (!now && !creative && !physical && !project && !website && !learning && !persistent && !connector && !review
+  if (!interactive && !now && !creative && !physical && !project && !website && !learning && !persistent && !connector && !review
     && !optimizationCsp && !needs.grounding && !needs.verification && !needs.recovery && !needs.caseSearch && !toolGuideNeeded) return ''
 
   const local = providerFor(assembly) === 'phoenix-local'
   const guidance: string[] = []
+  if (interactive) guidance.push(
+    'INTERACTIVE PRESENTATION: for a functional ordinary mini-app, prefer the authorized phoenix_canvas tool.',
+    'Use purpose=mini-app, interactive=true and a self-contained compact responsive HTML artifact inside the chat.',
+    'Include meaningful editable controls and locally recomputed values; use animation only when it explains the requested behavior.',
+    'Provide initial values, units, valid input ranges, keyboard labels and reset; never use decorative or nonfunctional controls.',
+    'Use authorized real data only when requested; mark assumptions and synthetic scenarios. Keep execution in the existing sandbox.',
+    'Discover the exact tool if unavailable; never replace this with a static image, flowchart, fake UI or source pasted into chat.',
+  )
   if (now) guidance.push(
     'Use a current tool observation with time, timezone and source for changing facts. '
     + 'Check location and freshness. Report unavailable evidence explicitly. Never infer live state from memory.',
@@ -278,13 +288,13 @@ export function renderAdaptiveCognitiveGuidance(
     + 'Resolve disagreements with tests, recheck changed claims and stop on convergence or a stated blocker. '
     + 'Serialize local reviews under memory pressure. Never claim a review that did not run.',
   )
-  else if (project && !website) guidance.push(
+  else if (project && !website && !interactive) guidance.push(
     'STANDARD: keep the original constraints, identify the deliverable, plan the smallest verifiable steps and test the result.',
   )
   else if (persistent && !review) guidance.push(
     'FAST: check the relevant goal and latest evidence before proposing the next useful step. Avoid duplicate follow-ups.',
   )
-  if (project && !website) guidance.push(
+  if (project && !website && !interactive) guidance.push(
     'For multi-step work, tell the user your concrete first action before calling tools. '
     + 'After meaningful results or blockers, briefly share what changed and what comes next. Respect strict output formats.',
   )

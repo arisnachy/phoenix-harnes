@@ -60,6 +60,18 @@ describe('adaptive cognitive-execution guidance', () => {
     expect(render('usa el MCP de diseño')).toContain('connector_list')
   })
 
+  it('guides ordinary functional mini-apps without redirecting charts, workflows or website production', () => {
+    for (const requestProvider of ['phoenix-local', 'openai-codex']) {
+      const guide = render('Build an interactive finance simulator with editable assumptions.', { requestProvider })
+      expect(guide).toContain('purpose=mini-app')
+      expect(guide).toContain('interactive=true')
+      expect(guide).toContain('locally recomputed')
+      expect(guide).not.toContain('purpose=website')
+    }
+    for (const text of ['Haz un gráfico interactivo de ventas.', 'Crea un flujograma interactivo.', 'Calcula el interés de 100.']) {
+      expect(render(text)).not.toContain('purpose=mini-app')
+    }
+  })
   it('renders brief grounding and verification guidance for a substantive local edit', () => {
     const result = render('Update the workspace config and verify the build.', {
       requestProvider: 'phoenix-local',

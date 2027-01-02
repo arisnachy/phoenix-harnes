@@ -30,6 +30,8 @@ import type { ToolSdkSchema } from './ts-types.ts'
 import { renderToolsSdkPy } from './py-types.ts'
 import { parsePublicNavigation, parsePublicReading, PUBLIC_BROWSER_NAVIGATE } from './public-navigation.ts'
 
+import { interactiveMiniAppIntent } from './interactive-mini-app.ts'
+export { interactiveMiniAppIntent } from './interactive-mini-app.ts'
 export { parsePublicNavigation, parsePublicReading, PUBLIC_BROWSER_NAVIGATE, type PublicNavigationRequest } from './public-navigation.ts'
 
 /**
@@ -857,6 +859,7 @@ function localInitialCapability(text: string, events: NonNullable<Partial<Agent>
   if (autonomy !== undefined) return autonomy
   if (localTemporaryToolIntent(query, events)) return ['phoenix_tool_factory']
   if (localWebsitePreviewIntent(text, query)) return ['phoenix_website_preview']
+  if (interactiveMiniAppIntent(text)) return ['phoenix_canvas']
   const personal = compoundPersonalCapabilities(query) ?? localDeviceInitialCapabilities(query)
     ?? personalAssistantInitialCapabilities(text, query)
   if (personal !== undefined) return personal
