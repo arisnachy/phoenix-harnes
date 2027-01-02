@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 import { buildExpertResearchContract, type ExpertResearchContract } from './expert-research.ts'
 import type { Context } from '@phoenix-ai/cordis'
+import { filterSearchConstraints, queryWithoutSearchOperators, searchConstraintNotice } from '@phoenix-ai/dsh-web'
 import type { ResearchOutcome, ResearchPlan } from './research.ts'
 import { assessResearchRelevance, hasResearchReadContext, isBlockedResearchBody, normalizeResearchText,
   readableResearchExcerpt, researchFocus } from './research-relevance.ts'
@@ -140,8 +141,9 @@ function sourceOwner(url: string): string {
 function hasReadableSubject(question: string, url: string, excerpt: string): boolean {
   // The URL path may contain the keyword even when the actual page is irrelevant.
   // Validate against the READ body, using only the origin for the geography TLD.
-  return assessResearchRelevance(question, { url: new URL('/', url).toString(), snippet: excerpt }, 'general').relevant
-    && hasResearchReadContext(question, excerpt)
+  const topical = queryWithoutSearchOperators(question)
+  return assessResearchRelevance(topical, { url: new URL('/', url).toString(), snippet: excerpt }, 'general').relevant
+    && hasResearchReadContext(topical, excerpt)
 }
 
 /**
@@ -193,6 +195,14 @@ async function readLead(
     if (isBlockedResearchBody(result.body.content)) {
       return { ...source, status: 'challenge', httpStatus: result.statusCode, accessedAt,
         detail: 'HTML challenge or CAPTCHA despite HTTP success; not evidence.' }
+    }
+    if (/(?:^|\s)(?:filetype|ext):pdf(?=\s|$)/iu.test(question)) {
+      return { ...source, status: 'unavailable', httpStatus: result.statusCode, accessedAt,
+        detail: 'The current reader cannot verify a requested PDF MIME/body; a URL suffix is not PDF evidence.' }
+    }
+    if (filterSearchConstraints(question, [{ url: result.url, title: source.title }]).length === 0) {
+      return { ...source, status: 'unavailable', httpStatus: result.statusCode, accessedAt,
+        detail: 'The retrieved URL no longer meets the requested discovery constraints.' }
     }
     const content = readableResearchExcerpt(result.body.content, result.body.kind, 48_000)
     if (content.length < 100) {
@@ -374,7 +384,9 @@ export async function investigateResearch(
   const independentEvidence = independent()
   const challengesCount = [...inspected.values()].filter(doc => doc.status === 'challenge').length
   const failedQueries = outcomes.flatMap(outcome => outcome.failedQueries)
+  const constraintNotice = searchConstraintNotice(input.question)
   const limitations = [
+    ...(constraintNotice !== undefined ? [constraintNotice] : []),
     ...(budgetExhausted ? ['Se alcanzó el presupuesto de tiempo; se conservó la evidencia parcial en vez de inventar resultados.'] : []),
     ...(readRelevantCount === 0 ? ['No se recuperó texto primario pertinente; la búsqueda no demuestra los hechos investigados.'] : []),
     ...(readRelevantCount > 0 && independentEvidence.count < 2

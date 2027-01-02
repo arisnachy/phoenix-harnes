@@ -445,3 +445,19 @@ it('never broadens a caller-selected site or filetype operator during fallback',
   expect((await provider.search({ query })).sources).toEqual([])
   expect(fetcher.mock.calls.map(([input]) => new URL(String(input)).searchParams.get('q'))).toEqual([query, query])
 })
+
+it('filters wrong host, spoofed host, suffix and hyphen-Roman sibling before returning a discovery lead', async () => {
+  const html = [
+    ['https://unrelated.example/orion-ii.pdf', 'Orion II datasheet'],
+    ['https://vendor.example.bad/orion-ii.pdf', 'Orion II datasheet'],
+    ['https://vendor.example/orion-ii.html', 'Orion II datasheet'],
+    ['https://vendor.example/orion-iii.pdf', 'Orion III datasheet'],
+    ['https://docs.vendor.example/orion-ii.PDF', 'Orion II datasheet'],
+  ].map(([url, title]) => '<li class="b_algo"><h2><a href="' + url + '">' + title + '</a></h2></li>').join('')
+  const fetcher = vi.fn(async () => new Response(html))
+  const provider = new FreeSearchProvider({ fetcher, engines: ['bing'] })
+  const result = await provider.search({ query: 'Orion-II datasheet site:vendor.example filetype:pdf' })
+  expect(result.sources.map(source => source.url)).toEqual(['https://docs.vendor.example/orion-ii.PDF'])
+  expect(result.content).toContain('actual MIME is unverified')
+  expect(fetcher).toHaveBeenCalledOnce()
+})

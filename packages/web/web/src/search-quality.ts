@@ -1,5 +1,5 @@
 /** Bounded discovery-lead triage, never evidence verification. @module */
-import type { WebSearchSource } from './types.ts'
+import type { WebSearchResult, WebSearchSource } from './types.ts'
 
 const STOP = new Set(('the and for from with into this that what which where how why latest current manual guide '
   + 'de del la las el los una uno un en por para con sin que cual como donde buscar busca mejores mejor ficha tecnica '
@@ -14,17 +14,148 @@ function words(text: string): string[] {
   return fold(text).match(/[\p{L}\p{N}]{2,}/gu) ?? []
 }
 
+const OPERATOR_NAMES = 'site|filetype|ext|inurl|intitle|before|after|related|allinurl|allintitle|intext|allintext|language'
+  + '|inanchor|allinanchor|link|cache|source|location|daterange'
+const operatorPattern = () => new RegExp('(?:^|\\s)(-?)(' + OPERATOR_NAMES + '):([^\\s]+)', 'giu')
+
+type Constraint = { name: 'site' | 'filetype' | 'inurl' | 'intitle'; value: string; negative: boolean }
+type ConstraintSet = { filters: Constraint[]; unsupported: string[]; blocked: boolean }
+
+function constraintsFor(query: string): ConstraintSet {
+  const result: ConstraintSet = { filters: [], unsupported: [], blocked: false }
+  if (query.length > 2048 && hasExplicitSearchOperators(query)) {
+    return { ...result, unsupported: ['constraint input too long'], blocked: true }
+  }
+  const tokens = [...query.slice(0, 2048).matchAll(operatorPattern())]
+  if (tokens.length > 12) return { ...result, unsupported: ['too many constraints'], blocked: true }
+  for (const token of tokens) {
+    const name = (token[2] as string).toLowerCase()
+    const value = (token[3] as string).toLowerCase()
+    const negative = token[1] === '-'
+    if (name === 'site') {
+      // Accept host-only domain constraints, never reinterpret URL/path wildcards.
+      if (!/^[a-z0-9.-]{1,253}$/u.test(value) || !value.includes('.') || value.includes('..')) {
+        result.blocked = true
+        result.unsupported.push('site')
+        continue
+      }
+      result.filters.push({ name, value: value.replace(/\.$/u, ''), negative })
+    } else if (name === 'filetype' || name === 'ext') {
+      if (!/^[a-z0-9]{1,8}$/u.test(value)) {
+        result.blocked = true
+        result.unsupported.push(name)
+      } else result.filters.push({ name: 'filetype', value, negative })
+    } else if ((name === 'inurl' || name === 'intitle') && /^[a-z0-9._/-]{1,80}$/u.test(value)) {
+      result.filters.push({ name, value, negative })
+    } else result.unsupported.push(name)
+  }
+  return result
+}
+
 /**
- * A caller-selected search operator is a constraint, not a suggestion.
- * @param query - User/model query.
- * @returns True when unconstrained expansion must be suppressed.
+ * Caller-chosen operators are constraints; provider compliance is not presumed.
+ * @param query - Original query.
+ * @returns True when unconstrained expansion is prohibited.
  */
 export function hasExplicitSearchOperators(query: string): boolean {
-  return /\b(?:site|filetype|inurl|intitle):[^\s]+/iu.test(query)
+  return operatorPattern().test(query)
+}
+
+/**
+ * Remove known operator tokens from topical matching only. Never use this
+ * representation as an unconstrained replacement query.
+ * @param query - Original query.
+ * @returns Bounded topical text.
+ */
+export function queryWithoutSearchOperators(query: string): string {
+  return query.slice(0, 2048).replace(operatorPattern(), ' ')
 }
 
 function cleanQuery(query: string): string {
-  return query.slice(0, 2048).replace(/\b(?:site|filetype|inurl|intitle):[^\s]+/giu, ' ')
+  return queryWithoutSearchOperators(query)
+}
+
+/**
+ * Enforce locally checkable discovery constraints, including hostname domain
+ * boundaries and decoded URL suffixes. A suffix is not actual MIME evidence.
+ * Unsupported qualifiers are retained in the actual query but cannot establish
+ * full quality; malformed restrictive operators fail closed.
+ * @param query - Original search query.
+ * @param sources - Provider candidate metadata.
+ * @returns Sources within locally checkable constraints, without rewriting them.
+ */
+export function filterSearchConstraints<T extends WebSearchSource>(query: string, sources: readonly T[]): T[] {
+  const parsed = constraintsFor(query)
+  if (parsed.blocked) return []
+  if (parsed.filters.length === 0) return [...sources]
+  return sources.filter((source) => {
+    try {
+      const url = new URL(source.url)
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+      const host = url.hostname.toLowerCase().replace(/\.$/u, '')
+      let path = url.pathname.toLowerCase()
+      try { path = decodeURIComponent(path).toLowerCase() } catch { /* Preserve invalid escapes. */ }
+      const match = (filter: Constraint): boolean => {
+        switch (filter.name) {
+          case 'site': return host === filter.value || host.endsWith('.' + filter.value)
+          case 'filetype': return path.endsWith('.' + filter.value)
+          case 'inurl': return (host + path).includes(filter.value)
+          case 'intitle': return (source.title ?? '').toLowerCase().includes(filter.value)
+        }
+      }
+      // Multiple positive site/filetype clauses are an allowed set; each
+      // negative clause is excluded. Other positive predicates are conjunctive.
+      const allowed = ['site', 'filetype'].every((name) => {
+        const group = parsed.filters.filter(filter => !filter.negative && filter.name === name)
+        return group.length === 0 || group.some(match)
+      })
+      return allowed && parsed.filters.every(filter => filter.negative ? !match(filter)
+        : filter.name === 'site' || filter.name === 'filetype' || match(filter))
+    } catch { return false }
+  })
+}
+
+/**
+ * Explain what was locally checked without claiming verified MIME or
+ * compliance with search-engine-specific operators.
+ * @param query - Original search query.
+ * @returns Discovery-only operator diagnostic when present.
+ */
+export function searchConstraintNotice(query: string): string | undefined {
+  const parsed = constraintsFor(query)
+  if (parsed.filters.length === 0 && parsed.unsupported.length === 0) return undefined
+  const notices: string[] = []
+  if (parsed.filters.some(filter => filter.name === 'filetype'))
+    notices.push('Filetype checked by discovery URL suffix only; actual MIME is unverified.')
+  if (parsed.filters.some(filter => filter.name !== 'filetype'))
+    notices.push('Local site/URL/title metadata constraints applied.')
+  if (parsed.unsupported.length > 0)
+    notices.push('Unsupported search qualifiers are unconfirmed: ' + [...new Set(parsed.unsupported)].join(', ') + '.')
+  if (parsed.blocked) notices.push('Malformed or excessive restrictive operators: no candidate admitted.')
+  return notices.join(' ')
+}
+
+/**
+ * Return a result limited to checkable caller constraints. Discard a provider
+ * answer if its claimed source set was removed; preserve explicit diagnostics.
+ * @param query - Original query.
+ * @param result - Provider result.
+ * @returns Bounded discovery material, never verified MIME or claim evidence.
+ */
+export function constrainSearchResult(query: string, result: WebSearchResult): WebSearchResult {
+  const sources = filterSearchConstraints(query, result.sources)
+  const retained = sources.length === result.sources.length ? result.content : undefined
+  const notice = searchConstraintNotice(query)
+  const content = notice === undefined || retained?.includes(notice) === true ? retained : [retained, notice].filter(Boolean).join('\n\n')
+  return { sources, truncated: result.truncated, ...(content !== undefined ? { content } : {}) }
+}
+
+/**
+ * @param query - Original query.
+ * @returns True when a caller qualifier cannot be established locally.
+ */
+export function searchConstraintsUnconfirmed(query: string): boolean {
+  return constraintsFor(query).unsupported.length > 0
 }
 
 /**
@@ -93,12 +224,27 @@ export function preciseSearchAnchors(query: string): string[] {
   if (definitionCode !== undefined) return [definitionCode]
   const quoted = [...bounded.matchAll(/["\u201c]([^"\u201d\r\n]{3,100})["\u201d]/gu)]
     .map(match => (match[1] as string).trim()).filter(phrase => words(phrase).length > 0)
-  const remaining = bounded.replace(/["\u201c][^"\u201d\r\n]{3,100}["\u201d]/gu, ' ')
-  const identifiers = (remaining.match(/[\p{L}\p{N}][\p{L}\p{N}._/-]{2,79}/gu) ?? [])
+  let remaining = bounded.replace(/["\u201c][^"\u201d\r\n]{3,100}["\u201d]/gu, ' ')
+  // Consecutive uppercase generation codes are one identity, not competing
+  // alternatives: Z4 G4 must not accept Z4 G5 merely because Z4 matches.
+  const chainPattern = /(?<![\p{L}\p{N}])(?:[A-Z]{2,8}\s+)?[A-Z]{1,4}\d{1,3}\s+[A-Z]{1,4}\d{1,3}(?![\p{L}\p{N}_-])/gu
+  const compound = [...remaining.matchAll(chainPattern)].map(match => match[0])
+  remaining = remaining.replace(chainPattern, ' ')
+  const variantPattern = new RegExp(
+    '(?<![\\p{L}\\p{N}])[a-z]{3,12}\\d{1,4}(?:\\.\\d{1,4})?[- ]+'
+    + '(?:max|pro|mini|ultra|plus|lite|turbo|studio|xt|ti)(?![\\p{L}\\p{N}_-])', 'giu',
+  )
+  compound.push(...[...remaining.matchAll(variantPattern)].map(match => match[0]))
+  remaining = remaining.replace(variantPattern, ' ')
+  const identifiers = (remaining.match(/[\p{L}\p{N}][\p{L}\p{N}._/-]{1,79}/gu) ?? [])
     .map(token => token.replace(/[./_-]+$/gu, ''))
     .filter(token => /\p{L}/u.test(token) && /\p{N}/u.test(token))
+    .filter(token => !/^\d+(?:[.,]\d+)?(?:[kMGT]?Hz|[kMGT]?B|[kMGT]?bps|[kMGT]?W|[kMGT]?V|kg|mg|mm|cm|km|mAh|ms|rpm|fps)$/iu.test(token))
     .filter(token => /[./_-]/u.test(token) || /[A-Z]{2,}\d/u.test(token)
-      || /^(?:v|rev)\d/iu.test(token) || token.length >= 6)
+      || /^(?:v|rev)\d/iu.test(token) || token.length >= 6
+      || /^[A-Z]{1,4}\d{1,4}$/u.test(token) || /^[\p{L}]{3,12}\d{1,4}$/u.test(token))
+  const hyphenated = [...remaining.matchAll(/(?<![\p{L}\p{N}])[\p{L}]{3,12}-(?:II|III|IV|VI|VII|VIII|IX|X)(?![\p{L}\p{N}_-])/giu)]
+    .map(match => match[0])
   const numberedPattern = new RegExp(
     '(?<![\\p{L}\\p{N}])(\\p{L}[\\p{L}-]{2,11})\\s+'
     + '(II|III|IV|VI|VII|VIII|IX|X|\\d{1,6}(?:[.:]\\d{1,6}){0,3})(?![\\p{L}\\p{N}_/-]|[.:]\\d)', 'giu',
@@ -120,7 +266,7 @@ export function preciseSearchAnchors(query: string): string[] {
       return !/^\s*(?:[kMGT]?Hz|[kMGT]?B|[kMGT]?bps|[kMGT]?W|[kMGT]?V|kg|mg|mm|cm|km|mAh|ms|rpm|fps|°[CF]|%)(?![\p{L}\p{N}])/iu.test(after)
     })
     .map(match => match[0])
-  return [...new Set([...quoted, ...identifiers, ...numbered])].slice(0, 6)
+  return [...new Set([...quoted, ...compound, ...identifiers, ...numbered, ...hyphenated])].slice(0, 6)
 }
 
 /**
@@ -199,14 +345,15 @@ const ORDINAL = new Map([['ii', '2'], ['iii', '3'], ['iv', '4'], ['vi', '6'], ['
 
 function matchesAnchor(text: string, anchor: string): boolean {
   if (matchesLiteral(text, anchor)) return true
-  const named = /^([\p{L}-]{3,})\s+(\S+)$/u.exec(fold(anchor))
+  if (/\d/u.test(anchor) && /\s/u.test(anchor) && matchesLiteral(text, anchor.replace(/\s+/gu, '-'))) return true
+  const named = /^([\p{L}]{3,})[-\s]+(ii|iii|iv|vi|vii|viii|ix|x|\d{1,6}(?:[.:]\d{1,6}){0,3})$/u.exec(fold(anchor))
   if (!named) return false
   const numeral = named[2] as string
   const alias = ORDINAL.get(numeral) ?? [...ORDINAL].find(([, digit]) => digit === numeral)?.[0]
   const prefix = named[1] as string
   // Named-number URL slugs are discovery metadata, not body verification.
   // The exact terminal boundary still rejects Orion-III for Orion-II.
-  return matchesLiteral(text, prefix + '-' + numeral)
+  return matchesLiteral(text, prefix + ' ' + numeral) || matchesLiteral(text, prefix + '-' + numeral)
     || (alias !== undefined && (matchesLiteral(text, prefix + ' ' + alias)
       || matchesLiteral(text, prefix + '-' + alias)))
 }
@@ -225,7 +372,7 @@ export function selectSearchLeads<T extends WebSearchSource>(query: string, sour
   const versions = anchors.filter(anchor => /^(?:v|rev)\d/iu.test(anchor))
   const entities = anchors.filter(anchor => !versions.includes(anchor))
   const focus = [...new Set(words(cleanQuery(query)).filter(word => !STOP.has(word) && !/^\d{4}$/u.test(word)))].slice(0, 12)
-  return sources.filter((source) => {
+  return filterSearchConstraints(query, sources).filter((source) => {
     const text = leadText(source)
     if (text === undefined || /captcha|verify you are human|access denied|unusual traffic/iu.test(text)) return false
     if (definitionCode !== undefined) return meaningMetadata(source, definitionCode, query)
@@ -298,7 +445,8 @@ export function prioritizeSearchLeads<T extends WebSearchSource>(query: string, 
  * @returns True when all precise anchors are covered or ordinary topic matches.
  */
 export function hasSearchLeadQuality(query: string, sources: readonly WebSearchSource[]): boolean {
-  return selectSearchLeads(query, sources).length > 0 && missingSearchAnchors(query, sources).length === 0
+  return constraintsFor(query).unsupported.length === 0 && selectSearchLeads(query, sources).length > 0
+    && missingSearchAnchors(query, sources).length === 0
 }
 
 /**

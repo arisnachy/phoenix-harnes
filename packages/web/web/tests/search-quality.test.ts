@@ -159,3 +159,28 @@ test('explicit site and document operators prevent unconstrained reformulation',
   assert.deepEqual(searchQueryVariants('RD significado -site:social.test'), [])
   assert.ok(searchQueryVariants('ABC-123-X datasheet').some(query => query.includes('"ABC-123-X"')))
 })
+
+test('explicit site/filetype discovery constraints reject unrelated hosts and wrong URL suffixes', () => {
+  const query = 'Orion-II datasheet site:vendor.example filetype:pdf'
+  const wrongHost = lead('Orion II datasheet', 'https://unrelated.example/orion-ii.pdf')
+  const deceptiveHost = lead('Orion II datasheet', 'https://vendor.example.bad/orion-ii.pdf')
+  const wrongFile = lead('Orion II datasheet', 'https://vendor.example/orion-ii.html')
+  const right = lead('Orion II datasheet', 'https://docs.vendor.example/orion-ii.PDF')
+  const wrongSibling = lead('Orion III datasheet', 'https://vendor.example/orion-iii.pdf')
+  assert.deepEqual(preciseSearchAnchors(query), ['Orion-II'])
+  assert.deepEqual(selectSearchLeads(query, [wrongHost, deceptiveHost, wrongFile, wrongSibling, right]), [right])
+  assert.equal(hasSearchLeadQuality(query, [wrongHost, wrongFile]), false)
+  assert.equal(hasSearchLeadQuality(query, [right]), true)
+  assert.deepEqual(selectSearchLeads('Orion-II datasheet -site:vendor.example', [right, wrongHost]), [wrongHost])
+  assert.equal(hasSearchLeadQuality('Orion-II datasheet after:2026-01-01', [right]), false)
+})
+test('short contiguous model generation and compound hardware identity reject plausible siblings', () => {
+  const model = 'Qwen4 Max technical documentation'
+  assert.equal(hasSearchLeadQuality(model, [lead('Qwen3 Max technical documentation')]), false)
+  assert.equal(hasSearchLeadQuality(model, [lead('Qwen4 Max technical documentation')]), true)
+  const hardware = 'HP Z4 G4 manual'
+  assert.equal(hasSearchLeadQuality(hardware, [lead('HP Z4 G5 manual')]), false)
+  assert.deepEqual(selectSearchLeads(hardware, [lead('HP Z4 G5 manual')]), [])
+  assert.equal(hasSearchLeadQuality(hardware, [lead('HP Z4 G4 manual')]), true)
+  assert.deepEqual(preciseSearchAnchors('area m2, speed 10 MHz, 3200'), [])
+})

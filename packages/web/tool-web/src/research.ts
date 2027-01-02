@@ -7,7 +7,8 @@ import type { Context } from '@phoenix-ai/cordis'
 import { defineTool, ToolArgsError } from '@phoenix-ai/dsh-tools'
 import { definitionSearchCode, gatherSearchQueries, hasExplicitSearchOperators, missingSearchAnchors,
   preciseSearchAnchors, prioritizeSearchLeads,
-  searchQueryVariants, technicalReferenceIntent, type WebSearchResult, type WebSearchSource } from '@phoenix-ai/dsh-web'
+  searchConstraintNotice, searchConstraintsUnconfirmed, searchQueryVariants, technicalReferenceIntent,
+  type WebSearchResult, type WebSearchSource } from '@phoenix-ai/dsh-web'
 import { assessResearchRelevance, conciseResearchQuery } from './research-relevance.ts'
 import { investigateResearch } from './research-investigate.ts'
 
@@ -394,6 +395,7 @@ export async function executeResearch(
     : ranked.slice(0, maxResults).map(row => row.source)
   const missing = missingSearchAnchors(plan.question, sources)
   const dropped = ranked.length > sources.length
+  const constraintNotice = searchConstraintNotice(plan.question)
   return {
     domain: plan.domain,
     queries: plan.queries,
@@ -404,13 +406,15 @@ export async function executeResearch(
     sources,
     failedQueries,
     truncated: dropped || successful.some(result => result.truncated),
-    status: sources.length === 0 ? 'empty' : failedQueries.length > 0 || missing.length > 0 ? 'partial' : 'ok',
-    note: sources.length === 0
+    status: sources.length === 0 ? 'empty'
+      : failedQueries.length > 0 || missing.length > 0 || searchConstraintsUnconfirmed(plan.question) ? 'partial' : 'ok',
+    note: (sources.length === 0
       ? 'Ningún resultado supera el filtro de tema, entidad y geografía. Reformular la consulta sin cambiar el objetivo; no citar resultados descartados.'
       : 'Resultados ordenados por pertinencia textual, aún NO contrastados con contenido original. Abrir y leer fuentes antes de citar datos; '
         + 'usar research_investigate para lectura supervisada y verificación del tema. '
         + 'Los resultados de búsqueda son referencias, no afirmaciones científicamente autenticadas.'
-        + (missing.length > 0 ? ' Missing exact metadata for: ' + missing.join(', ') + '.' : ''),
+        + (missing.length > 0 ? ' Missing exact metadata for: ' + missing.join(', ') + '.' : ''))
+      + (constraintNotice === undefined ? '' : ' ' + constraintNotice),
   }
 }
 

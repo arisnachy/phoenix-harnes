@@ -2,7 +2,7 @@
  * Shared topic and geography screening for PHOENIX research, regardless of subject.
  * Deterministic evidence triage: this is NOT factual verification or a model answer.
  */
-import { definitionSearchCode, preciseSearchAnchors, selectSearchLeads, type WebSearchSource } from '@phoenix-ai/dsh-web'
+import { definitionSearchCode, filterSearchConstraints, preciseSearchAnchors, selectSearchLeads, type WebSearchSource } from '@phoenix-ai/dsh-web'
 
 const STOP = new Set((
   'que cual cuales como cuando donde quien quienes porque sobre entre para desde hasta antes despues'
@@ -119,6 +119,7 @@ export function assessResearchRelevance(question: string, source: WebSearchSourc
   let url: URL
   try { url = new URL(source.url) } catch { return { relevant: false, score: 0, reason: 'off_topic' } }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return { relevant: false, score: 0, reason: 'off_topic' }
+  if (filterSearchConstraints(question, [source]).length === 0) return { relevant: false, score: 0, reason: 'off_topic' }
   const raw = [source.title ?? '', source.snippet ?? '', url.pathname].join(' ')
   if (/(?:captcha|just a moment|verify you are human|unusual traffic|access denied|robot check|challenge-platform|cf-chl)/iu.test(raw))
     return { relevant: false, score: 0, reason: 'blocked_page' }

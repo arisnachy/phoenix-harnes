@@ -274,3 +274,17 @@ it('does not broaden an explicitly constrained research query into unrelated ins
   expect(plan.queries).toEqual([query])
   expect(plan.totalBatches).toBe(1)
 })
+
+it('enforces research source constraints even when provider returns plausible wrong sources', async () => {
+  const plan = planResearch('Orion-II datasheet site:vendor.example filetype:pdf')
+  const ctx = { web: { search: async () => ({ sources: [
+    { url: 'https://unrelated.example/orion-ii.pdf', title: 'Orion II datasheet' },
+    { url: 'https://vendor.example/orion-ii.html', title: 'Orion II datasheet' },
+    { url: 'https://vendor.example/orion-iii.pdf', title: 'Orion III datasheet' },
+    { url: 'https://docs.vendor.example/orion-ii.pdf', title: 'Orion II datasheet' },
+  ], truncated: false }) } } as unknown as Pick<Context, 'web'>
+  const result = await executeResearch(ctx, plan, 8, signal)
+  expect(result.sources.map(source => source.url)).toEqual(['https://docs.vendor.example/orion-ii.pdf'])
+  expect(result.offTopicDropped).toBe(3)
+  expect(result.note).toContain('actual MIME is unverified')
+})

@@ -18,12 +18,14 @@ import type {
   WebSearchSource,
 } from './types.ts'
 import { WebError } from './types.ts'
-import { awaitSearchWork, hasSearchLeadQuality, missingSearchAnchors, preciseSearchAnchors,
+import { awaitSearchWork, constrainSearchResult, hasSearchLeadQuality, missingSearchAnchors, preciseSearchAnchors,
   prioritizeSearchLeads, selectSearchLeads } from './search-quality.ts'
 
-export { awaitSearchWork, definitionSearchCode, gatherSearchQueries, hasExplicitSearchOperators,
+export { awaitSearchWork, constrainSearchResult, definitionSearchCode, filterSearchConstraints,
+  gatherSearchQueries, hasExplicitSearchOperators,
   hasSearchLeadQuality, missingSearchAnchors, preciseSearchAnchors,
-  prioritizeSearchLeads, searchQueryVariants, selectSearchLeads, technicalReferenceIntent } from './search-quality.ts'
+  prioritizeSearchLeads, queryWithoutSearchOperators, searchConstraintNotice, searchConstraintsUnconfirmed,
+  searchQueryVariants, selectSearchLeads, technicalReferenceIntent } from './search-quality.ts'
 
 export {
   WebError,
@@ -173,8 +175,9 @@ export class WebRuntime extends Service {
           // Give cooperative providers a small margin to return their own partial
           // discovery before the enclosing service aborts an outstanding transport.
           const providerBudget = Math.max(1, remaining - Math.min(25, Math.ceil(remaining * 0.05)))
-          const result = await awaitSearchWork(workSignal, () =>
+          const received = await awaitSearchWork(workSignal, () =>
             provider.search({ ...request, collectionBudgetMs: providerBudget }, workSignal))
+          const result = constrainSearchResult(request.query, received)
           signal?.throwIfAborted()
           if (exact) {
             const matched = selectSearchLeads(request.query, result.sources)
@@ -184,9 +187,10 @@ export class WebRuntime extends Service {
             anchoredTruncated ||= result.truncated || combined.length > 64 || matched.length > 64
             const selected = prioritizeSearchLeads(request.query, anchored, request.maxResults ?? 64)
             if (hasSearchLeadQuality(request.query, selected)) {
-              return { sources: selected, truncated: anchoredTruncated || anchored.length > selected.length,
+              return constrainSearchResult(request.query, {
+                sources: selected, truncated: anchoredTruncated || anchored.length > selected.length,
                 ...(priorCount === 0 && selected.length === result.sources.length && result.content !== undefined
-                  ? { content: result.content + '\n\nProvider answer is unverified; selected URLs are discovery leads, not established facts.' } : {}) }
+                  ? { content: result.content + '\n\nProvider answer is unverified; selected URLs are discovery leads, not established facts.' } : {}) })
             }
           } else if (hasSearchLeadQuality(request.query, result.sources)) {
             return capSources(result, request.maxResults)
@@ -202,17 +206,18 @@ export class WebRuntime extends Service {
       signal?.throwIfAborted()
       if (anchored.length > 0) {
         const selected = prioritizeSearchLeads(request.query, anchored, request.maxResults ?? 64)
-        return {
+        const missing = missingSearchAnchors(request.query, selected)
+        return constrainSearchResult(request.query, {
           sources: selected, truncated: anchoredTruncated || anchored.length > selected.length,
-          content: 'Partial discovery. Missing exact metadata for: '
-            + missingSearchAnchors(request.query, selected).join(', ') + '. Sources are discovery leads only.',
-        }
+          content: (missing.length > 0 ? 'Partial discovery. Missing exact metadata for: ' + missing.join(', ') + '.'
+            : 'Partial discovery. Search qualifiers remain unconfirmed.') + ' Sources are discovery leads only.',
+        })
       }
-      if (weakResult !== undefined && exact) return {
+      if (weakResult !== undefined && exact) return constrainSearchResult(request.query, {
         sources: [], truncated: false,
         content: 'No matching exact entity was found. Missing exact metadata for: '
           + preciseSearchAnchors(request.query).join(', ') + '. No evidence was established.',
-      }
+      })
       if (weakResult !== undefined) {
         const notice = 'Discovery metadata is unconfirmed; inspect relevant original documents.'
         const body = weakResult.content || (weakResult.sources.length === 0 ? 'No results found.' : undefined)

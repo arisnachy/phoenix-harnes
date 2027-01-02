@@ -1,5 +1,6 @@
 /** Free-first source discovery. Engines may block automated search; never evade challenges. */
-import { WebError, awaitSearchWork, hasSearchLeadQuality, missingSearchAnchors, preciseSearchAnchors,
+import { WebError, awaitSearchWork, constrainSearchResult, filterSearchConstraints,
+  hasSearchLeadQuality, missingSearchAnchors, preciseSearchAnchors,
   prioritizeSearchLeads, searchQueryVariants, selectSearchLeads, type WebSearchProvider, type WebSearchRequest,
   type WebSearchResult, type WebSearchSource } from '@phoenix-ai/dsh-web'
 
@@ -96,6 +97,7 @@ export class FreeSearchProvider implements WebSearchProvider {
       }
       signal?.throwIfAborted()
       sawParsedLeads ||= sources.length > 0
+      sources = filterSearchConstraints(request.query, sources)
       const matched = selectSearchLeads(request.query, sources)
       if (!exact && weakSources.length === 0 && sources.length > 0) weakSources = sources
       sources = matched
@@ -106,12 +108,12 @@ export class FreeSearchProvider implements WebSearchProvider {
         sources = prioritizeSearchLeads(request.query, anchored, request.maxResults ?? 64)
         if (!hasSearchLeadQuality(request.query, sources)) continue
       }
-      if (sources.length > 0) {
-        const result = {
+      if (sources.length > 0 && hasSearchLeadQuality(request.query, sources)) {
+        const result = constrainSearchResult(request.query, {
           sources: capSources(sources, request.maxResults),
           truncated: exact ? anchoredTruncated || anchored.length > sources.length
             : request.maxResults !== undefined && sources.length > request.maxResults,
-        }
+        })
         this.queryCache.set(cacheKey, { expires: Date.now() + 30_000, result })
         if (this.queryCache.size > 128) {
           for (const oldest of this.queryCache.keys()) {
@@ -125,22 +127,26 @@ export class FreeSearchProvider implements WebSearchProvider {
     signal?.throwIfAborted()
     if (exact && anchored.length > 0) {
       const selected = prioritizeSearchLeads(request.query, anchored, request.maxResults ?? 64)
-      return {
+      const missing = missingSearchAnchors(request.query, selected)
+      return constrainSearchResult(request.query, {
         sources: selected, truncated: anchoredTruncated || anchored.length > selected.length,
-        content: 'Partial discovery. Missing exact metadata for: '
-          + missingSearchAnchors(request.query, selected).join(', ') + '. Sources are discovery leads only.',
-      }
+        content: (missing.length > 0 ? 'Partial discovery. Missing exact metadata for: ' + missing.join(', ') + '.'
+          : 'Partial discovery. Search qualifiers remain unconfirmed.') + ' Sources are discovery leads only.',
+      })
     }
-    if (exact && sawParsedLeads) return {
+    if (exact && sawParsedLeads) return constrainSearchResult(request.query, {
       sources: [], truncated: false,
       content: 'No matching exact entity was found. Missing exact metadata for: '
         + preciseSearchAnchors(request.query).join(', ') + '. No evidence was established.',
-    }
+    })
     if (!exact && weakSources.length > 0) {
-      return { sources: capSources(weakSources, request.maxResults),
+      return constrainSearchResult(request.query, { sources: capSources(weakSources, request.maxResults),
         content: 'Discovery metadata is unconfirmed; inspect relevant original documents.',
-        truncated: request.maxResults !== undefined && weakSources.length > request.maxResults }
+        truncated: request.maxResults !== undefined && weakSources.length > request.maxResults })
     }
+    if (sawParsedLeads) return constrainSearchResult(request.query, {
+      sources: [], truncated: false, content: 'No matching discovery lead within the requested constraints.',
+    })
     throw new WebError('no free search engine returned results', 'WEB_PROVIDER_TRANSIENT')
   }
 

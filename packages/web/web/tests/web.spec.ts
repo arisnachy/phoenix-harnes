@@ -328,3 +328,35 @@ it('retains an exact provider answer only as unverified discovery commentary', a
   expect(result.content).toContain('Provider says unsupported performance claim')
   expect(result.content).toContain('unverified')
 })
+
+it('enforces local domain/suffix constraints on exact and weak results before returning provider content', async () => {
+  const { web } = await mountWeb({ searchProvider: 'primary' })
+  web.registerSearchProvider(makeSearchProvider('primary', available, async () => ({
+    content: 'Untrusted claim from a mixed source set',
+    sources: [
+      { url: 'https://unrelated.example/orion-ii.pdf', title: 'Orion II datasheet' },
+      { url: 'https://vendor.example.bad/orion-ii.pdf', title: 'Orion II datasheet' },
+      { url: 'https://vendor.example/orion-ii.html', title: 'Orion II datasheet' },
+      { url: 'https://docs.vendor.example/orion-ii.pdf', title: 'Orion II datasheet' },
+    ], truncated: false,
+  })))
+  const exact = await web.search({ query: 'Orion-II datasheet site:vendor.example filetype:pdf' })
+  expect(exact.sources.map(source => source.url)).toEqual(['https://docs.vendor.example/orion-ii.pdf'])
+  expect(exact.content).toContain('actual MIME is unverified')
+  expect(exact.content).not.toContain('Untrusted claim')
+  const weak = await web.search({ query: 'annual report site:elsewhere.example filetype:pdf' })
+  expect(weak.sources).toEqual([])
+  expect(weak.content).not.toContain('Untrusted claim')
+  expect(weak.content).toContain('unconfirmed')
+})
+
+it('does not imply that a returned result fulfilled an unsupported date qualifier', async () => {
+  const { web } = await mountWeb({ searchProvider: 'primary' })
+  web.registerSearchProvider(makeSearchProvider('primary', available, async () => ({
+    sources: [{ url: 'https://vendor.example/orion-ii.pdf', title: 'Orion II datasheet' }], truncated: false,
+  })))
+  const result = await web.search({ query: 'Orion-II datasheet after:2026-01-01' })
+  expect(result.sources).toHaveLength(1)
+  expect(result.content).toContain('Unsupported search qualifiers are unconfirmed: after.')
+  expect(result.content).toContain('Partial discovery')
+})
