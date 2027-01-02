@@ -1368,6 +1368,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Forget a cognitive record only when an explicit caller requests it.',
         parameters: [{ name: 'id', description: 'Cognitive memory identity to tombstone.' }],
       },
+      {
+        signature: 'managePersonalMemory(request: OwnerMemoryRequest): Promise<OwnerMemoryPage>',
+        description: 'Review personal facts in local Settings. Mutations serialize with session writes.',
+        parameters: [{ name: 'request', description: 'Explicit owner action scoped to a selected project.' }],
+        returns: 'Page of reviewed user evidence, excluding raw interactions and tool output.',
+      },
     ],
   },
   {
@@ -3960,7 +3966,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CognitiveMemoryQuery',
-    declaration: 'export interface CognitiveMemoryQuery {\n    readonly query?: string;\n    readonly kind?: CognitiveMemoryKind;\n    readonly layers?: readonly CognitiveMemoryLayer[];\n    readonly projectId?: string;\n    readonly sessionId?: string;\n    readonly entity?: string;\n    readonly from?: number;\n    readonly to?: number;\n    readonly includeHistory?: boolean;\n    readonly limit?: number;\n}',
+    declaration: 'export interface CognitiveMemoryQuery {\n    readonly query?: string;\n    readonly promptOnly?: boolean;\n    readonly strictProject?: boolean;\n    readonly personal?: boolean;\n    readonly subject?: string;\n    readonly kind?: CognitiveMemoryKind;\n    readonly layers?: readonly CognitiveMemoryLayer[];\n    readonly projectId?: string;\n    readonly sessionId?: string;\n    readonly entity?: string;\n    readonly from?: number;\n    readonly to?: number;\n    readonly includeHistory?: boolean;\n    readonly limit?: number;\n}',
   },
   {
     name: 'CognitiveMemoryRecord',
@@ -5037,6 +5043,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'OrganizationForgeWorkItem',
     declaration: 'export interface OrganizationForgeWorkItem {\n    readonly id: string;\n    readonly role: ForgeRole;\n    readonly title: string;\n    readonly status: ForgeWorkStatus;\n    readonly strategyId?: string;\n    readonly failureFingerprint?: string;\n    readonly evidence: readonly string[];\n    readonly updatedAt: number;\n}',
+  },
+  {
+    name: 'OwnerMemoryPage',
+    declaration: 'export interface OwnerMemoryPage {\n    projects: (string | null)[];\n    total: number;\n    items: {\n        id: string;\n        text: string;\n        kind: string;\n        at: number;\n        source: string;\n        editable: boolean;\n    }[];\n}',
+  },
+  {
+    name: 'OwnerMemoryRequest',
+    declaration: 'export type OwnerMemoryRequest = {\n    project: string | null;\n    offset?: number;\n    search?: string;\n} & ({\n    action: \'list\';\n} | {\n    action: \'forget\';\n    id: string;\n} | {\n    action: \'edit\';\n    id: string;\n    text: string;\n} | {\n    action: \'copy\';\n    id: string;\n    target: string | null;\n});',
   },
   {
     name: 'PermissionSelect',

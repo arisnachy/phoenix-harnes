@@ -76,7 +76,7 @@ describe('ui-settings-general apply', () => {
       expect(b.slots.entries(name).map(entry => entry.component)).toContain(component)
     }
     expect(b.slots.entries('settings.section').map(entry => entry.options.id).sort()).toEqual([
-      'general', 'mobile', 'tasks', 'telemetry', 'versions',
+      'general', 'mobile', 'personal-memory', 'tasks', 'telemetry', 'versions',
     ])
     expect(b.slots.entries('settings.trigger.trailing')).toEqual([])
     const entry = generalEntry(b.slots)!
@@ -94,7 +94,7 @@ describe('ui-settings-general apply', () => {
     expect(resolveSlotLabel(generalEntry(b.slots)!.options.label)).toBe('General')
     SEATS.forEach(([name], i) => {
       expect(b.slots.getVersion(name)).toBe(versions[i]!)
-      expect(b.slots.entries(name)).toHaveLength(name === 'settings.section' ? 5 : 1)
+      expect(b.slots.entries(name)).toHaveLength(name === 'settings.section' ? 6 : 1)
     })
   })
 
@@ -105,7 +105,7 @@ describe('ui-settings-general apply', () => {
     await fiber.await()
     expect(generalEntry(b.slots)).toBeDefined()
     expect(b.slots.entries('settings.action')).toEqual([])
-    expect(b.slots.entries('settings.section').some(e => e.options.id === 'mobile')).toBe(false)
+    expect(b.slots.entries('settings.section').some(e => e.options.id === 'mobile' || e.options.id === 'personal-memory')).toBe(false)
     expect(b.settingsDescribe).not.toHaveBeenCalled()
     await fiber.dispose()
   })

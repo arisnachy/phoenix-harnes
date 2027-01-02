@@ -1632,6 +1632,9 @@ importers:
       '@phoenix-ai/dsh-session':
         specifier: workspace:^
         version: link:../../core/session
+      '@phoenix-ai/dsh-session-learning':
+        specifier: workspace:^
+        version: link:../../session/session-learning
       '@phoenix-ai/dsh-session-log-export':
         specifier: workspace:^
         version: link:../../session-query/session-log-export

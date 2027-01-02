@@ -9,7 +9,7 @@ import { defineTool } from '@phoenix-ai/dsh-tools'
 import { projectGnosisMemory } from './gnosis-memory.ts'
 import { localSemanticCandidates, localSemanticRecall } from './local-semantic-recall.ts'
 import type {} from '@phoenix-ai/dsh-system-prompt'
-import type {} from '@phoenix-ai/dsh-session-learning'
+import { isStructuredPersonalFact, requestedFactSubject } from '@phoenix-ai/dsh-session-learning'
 import type { CognitiveMemoryKind, CognitiveMemoryLayer } from '@phoenix-ai/dsh-session-learning'
 import { filterAdaptiveSearchHits, installAdaptiveLearning } from './adaptive.ts'
 import { ExperienceLearningEngine, experienceMemoryInput } from './experience.ts'
@@ -153,6 +153,7 @@ export function apply(ctx: Context, config: Config): void {
         occurredAt,
         ...projectId === undefined ? {} : { projectId },
       })
+      if (isStructuredPersonalFact(text)) return
       void curator.observeUserMessage({
         text,
         sessionId,
@@ -164,6 +165,8 @@ export function apply(ctx: Context, config: Config): void {
       })
       return
     }
+
+    if (eventType === 'turn/end' || eventType === 'goal/change') resident.observe(learningOwnerId, projectId)
 
     // Cheap in-memory telemetry: no prompts, tool arguments, or user files retained.
     // Measurements are scoped to the human task and never authorize new actions.
@@ -288,15 +291,40 @@ export function apply(ctx: Context, config: Config): void {
       // Memory is a cold, durable index, not a permanent prompt attachment.
       // Only an explicit prior-context cue opens it. Learned procedures have
       // their own matching gate below and the model can call memory_search.
-      if (currentMessage === undefined || !requestsPriorMemory(currentMessage)) return ''
+      if (currentMessage === undefined) return ''
+      const tone = /^(?:estoy|i am) (cansad[oa]|frustrad[oa]|triste|feliz|tired|frustrated|sad|happy)\b/iu.exec(currentMessage.trim())?.[1]
+      const subject = tone && !requestsPriorMemory(currentMessage)
+        ? 'user.preference.tone.' + tone.toLowerCase() : requestedFactSubject(currentMessage)
+      if (subject) {
+        const projectId = projectForAssembly(assembly)
+        const sessionId = taskSession(assembly)
+        if (!sessionId) return ''
+        const facts = ctx.learningMemory.recallCognitive({
+          subject, promptOnly: true, personal: true, layers: ['semantic'], limit: 1,
+          ...projectId === undefined ? {} : { projectId },
+        })
+        return formatRecentMemoryContext(facts.filter(({ record }) =>
+          record.projectId === projectId && record.value,
+        ).map(({ record }) => ({ ...record, summary: subject + ' = ' + record.value })))
+      }
+      const window = personalWindow(currentMessage)
+      if (window && taskSession(assembly)) {
+        const projectId = projectForAssembly(assembly)
+        const hits = ctx.learningMemory.recallCognitive({
+          ...window, promptOnly: true, personal: true, limit: 4, layers: ['semantic'],
+          ...projectId === undefined ? {} : { projectId },
+        })
+        const snapshot = formatRecentMemoryContext(hits)
+        return snapshot ? snapshot + '\nThese are user reports. Check current status before acting. Never infer permission.' : ''
+      }
+      if (!requestsPriorMemory(currentMessage)) return ''
       const prior = tasks.resolvedReference(taskSession(assembly))
       const why = decisionReason(currentMessage)
       const query = why ? currentMessage : prior?.task.text ?? currentMessage
       const projectId = projectForAssembly(assembly)
-      const scoped = (hit: { record: { projectId?: string } }): boolean =>
-        hit.record.projectId === undefined || hit.record.projectId === projectId
+      const scoped = (hit: { record: { projectId?: string } }): boolean => hit.record.projectId === projectId
       const relevant = ctx.learningMemory.recallCognitive({
-        query,
+        query, promptOnly: true,
         limit: 12,
         layers: ['semantic', 'procedural', 'episodic'],
         ...projectId === undefined ? {} : { projectId },
@@ -312,7 +340,7 @@ export function apply(ctx: Context, config: Config): void {
           : requestsPriorPreference(currentMessage) ? 'preference' : undefined
         if (kind !== undefined) {
           selected.push(...ctx.learningMemory.recallCognitive({
-            kind, limit: 2,
+            kind, limit: 2, layers: ['semantic', 'episodic'], promptOnly: true,
             ...projectId === undefined ? {} : { projectId },
           }).filter(scoped))
         }
@@ -334,10 +362,11 @@ export function apply(ctx: Context, config: Config): void {
     text: (assembly) => {
       const currentMessage = userTextForAssembly(assembly)
       const sessionId = taskSession(assembly)
-      if (currentMessage === undefined || sessionId === undefined || requestsPriorMemory(currentMessage)) return ''
+      if (currentMessage === undefined || sessionId === undefined || requestsPriorMemory(currentMessage)
+        || requestedFactSubject(currentMessage) || personalWindow(currentMessage)) return ''
       const projectId = projectForAssembly(assembly)
       const hits = ctx.learningMemory.recallCognitive({
-        query: currentMessage, limit: 12, layers: ['semantic'],
+        query: currentMessage, limit: 12, layers: ['semantic'], promptOnly: true,
         ...projectId === undefined ? {} : { projectId },
       }).filter(hit => isRelevantUserGuidance(hit.record, currentMessage, sessionId, projectId))
       return formatRecentMemoryContext(hits.slice(0, 3))
@@ -467,7 +496,7 @@ export function apply(ctx: Context, config: Config): void {
     parameters: {
       query: { type: 'string', description: 'Words to find in memory summaries or provenance. Omit to list recent memories.' },
       limit: { type: 'integer', description: 'Optional result count, capped by the configured maximum.' },
-      project_id: { type: 'string', description: 'Optional project filter. Automatic recall is scoped to the current project.' },
+      project_id: { type: 'string', description: 'Optional exact current project. Other projects require owner sharing in Settings.' },
       layer: { type: 'string', enum: ['autobiographical', 'working', 'episodic', 'semantic', 'procedural', 'prospective', 'associative', 'temporal'], description: 'Optional memory-layer filter.' },
       kind: { type: 'string', enum: ['decision', 'fact', 'preference', 'lesson', 'skill', 'pending', 'mission', 'error', 'success', 'conversation', 'event', 'interaction'], description: 'Exact memory category. Use decision for Kira previous predictions and selections.' },
       from: { type: 'integer', description: 'Optional inclusive Unix-millisecond lower bound.' },
@@ -489,15 +518,17 @@ export function apply(ctx: Context, config: Config): void {
       } = {}
       const sessionId = execution.agent === undefined ? undefined : learningOwnerSessionId(execution.agent.session)
       const sessionProject = sessionId === undefined ? undefined : ctx.learningMemory.projectIdForSession(sessionId)
-      if (args.project_id !== undefined) filters.projectId = args.project_id
-      else if (sessionProject !== undefined) filters.projectId = sessionProject
+      if (sessionId === undefined || args.project_id !== undefined && args.project_id !== sessionProject) {
+        return formatMemorySearchResult([])
+      }
+      if (sessionProject !== undefined) filters.projectId = sessionProject
       if (args.layer !== undefined) filters.layers = [args.layer]
       if (args.kind !== undefined) filters.kind = args.kind
       if (args.from !== undefined) filters.from = args.from
       if (args.to !== undefined) filters.to = args.to
       if (args.include_history !== undefined) filters.includeHistory = args.include_history
       const resultLimit = Math.min(requested, maxResults)
-      const cognitive = ctx.learningMemory.searchCognitive(args.query ?? '', resultLimit * 4, filters)
+      const cognitive = ctx.learningMemory.searchCognitive(args.query ?? '', resultLimit * 4, { ...filters, strictProject: true })
       const records = filterProceduralSearchHits(filterAdaptiveSearchHits(cognitive)).slice(0, resultLimit)
       const embeddingModel = process.env['PHOENIX_LOCAL_EMBEDDING_MODEL']
       const query = args.query?.trim()
@@ -614,6 +645,28 @@ function normalizedMemoryRequest(text: string): string {
   return text.normalize('NFKD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase()
 }
 
+// Local calendar boundaries instead of elapsed 24-hour windows across DST.
+function personalWindow(text: string): { kind?: CognitiveMemoryKind; from?: number; to?: number } | undefined {
+  const query = normalizedMemoryRequest(text).trim().replace(/^[¿¡]|[?!.]+$/gu, '')
+  if (/^(?:que (?:tenemos|tengo|queda|quedo|dejamos) pendiente[s]?|mis pendientes|what(?:'s| is) pending)$/u.test(query)) {
+    return { kind: 'pending' }
+  }
+  if (/^(?:que (?:sabes|recuerdas) de mi|what do you (?:know|remember) about me)$/u.test(query)) return { kind: 'preference' }
+  const match = /^(?:que (hicimos|logramos|acordamos|decidimos)|what did we (do|decide)) (.+)$/u.exec(query)
+  if (!match?.[3]) return undefined
+  const date = new Date()
+  date.setHours(0, 0, 0, 0)
+  const kind = /acordamos|decidimos|decide/u.test(query) ? 'decision' : 'fact'
+  if (/^(?:la semana pasada|last week)$/u.test(match[3])) {
+    const start = date.setDate(date.getDate() - ((date.getDay() + 6) % 7))
+    return { kind, from: date.setDate(date.getDate() - 7), to: start - 1 }
+  }
+  if (!/^(?:hoy|ayer|today|yesterday|hace \d{1,2} dias?)$/u.test(match[3])) return undefined
+  const ago = /ayer|yesterday/u.test(match[3]) ? 1 : Number(/\d+/u.exec(match[3])?.[0] ?? 0)
+  const from = date.setDate(date.getDate() - ago)
+  return { from, to: date.setDate(date.getDate() + 1) - 1, kind }
+}
+
 function decisionReason(text: string): boolean {
   const normalized = normalizedMemoryRequest(text)
   return /\b(?:por que|motivo por el que|razon por la que) (?:nos )?(?:decidimos|escogimos|elegimos|descartamos|cambiamos|optamos)\b/u
@@ -632,7 +685,8 @@ function requestsPriorMemory(text: string): boolean {
       ' ',
     )
     : request
-  return /\b(?:recuerd\p{L}*|record\p{L}*|memoria|recordatorio|anterior\p{L}*|previo\p{L}*|antes)\b/iu.test(normalized)
+  return /\b(?:como se llama|cual era el nombre|que habiamos|te acuerdas|me dijiste|donde nos quedamos)\b/u.test(normalized)
+    || /\b(?:recuerd\p{L}*|record\p{L}*|memoria|recordatorio|anterior\p{L}*|previo\p{L}*|antes)\b/iu.test(normalized)
     || /\b(?:pasado|histor\p{L}*|habia|dijiste|dije|elegiste|escogiste|elegimos|guardad\p{L}*)\b/iu.test(normalized)
     || /\b(?:preferencias?|costumbre\p{L}*|usual|siempre|repetimos|funciono|funcionaba)\b/iu.test(normalized)
     || /\b(?:remember|recall|memory|before|previous|earlier|last time|used to|usually|history)\b/iu.test(normalized)

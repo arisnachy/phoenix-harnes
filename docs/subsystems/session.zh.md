@@ -796,6 +796,12 @@ forget(id: MemoryId): Promise<void>
  * @param id - Cognitive memory identity to tombstone.
  */
 forgetCognitive(id: MemoryId): Promise<void>
+
+/** Review personal facts in local Settings. Mutations serialize with session writes.
+ * @param request - Explicit owner action scoped to a selected project.
+ * @returns Page of reviewed user evidence, excluding raw interactions and tool output.
+ */
+managePersonalMemory(request: OwnerMemoryRequest): Promise<OwnerMemoryPage>
 ```
 
 Types: [SessionId](core.zh.md)

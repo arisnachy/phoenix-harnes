@@ -47,7 +47,13 @@ The observer adds no tokens. A future explicit memory consumer spends only the b
 
 The ledger does not change model requests. An explicit memory read is appended to the next request and therefore begins a new dynamic context suffix.
 
+## Personal memory in Settings
+
+On a loopback Desktop Host, open Settings → Personal memory. Choose a project to review user-provided facts, decisions and commitments. Correct a fact by retaining the subject of the original statement. Copying creates an independent record in a selected project and rejects conflicts. Forgetting withdraws a record from active cognitive recall. Original messages, the audit journal and independently copied records remain.
+
+The local route sends an `OwnerMemoryRequest` scoped to a project with a list, edit, copy or forget action. The service returns an `OwnerMemoryPage` of up to 25 items with source, date and category. Changes require the current record identifier. The model has no new tool for these operations.
+
 ## Known Limitations and Deferred Work
 
-- Candidate-lesson judging, skill synthesis, experiments, and a browser memory panel remain separate consumers for later phases.
+- Candidate-lesson judging, skill synthesis and experiments remain separate consumers for later phases.
 - The hybrid ranker is deterministic and does not claim embedding-level semantic equivalence; a future vector provider can enrich the index without replacing the canonical ledger or tool name.

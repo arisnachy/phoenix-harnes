@@ -33,3 +33,22 @@ describe('resident consolidation', () => {
     expect(interactionGuidance('Eso está mal')).toContain('Recheck')
   })
 })
+
+it('reads changed sessions once and refreshes once on the next local night', () => {
+  let reads = 0
+  const resident = new ResidentConsolidation(() => { reads++; return [row('a')] })
+  resident.observe('a', 'p')
+  resident.observe('b', 'p')
+  const noon = new Date(2026, 11, 30, 12).getTime()
+  resident.cycle(noon)
+  resident.cycle(noon + 60_000)
+  expect(reads).toBe(1)
+  resident.observe('b', 'p')
+  resident.cycle(noon + 120_000)
+  expect(reads).toBe(2)
+  const night = new Date(2026, 11, 31, 1).getTime()
+  resident.cycle(night)
+  resident.cycle(night + 60_000)
+  expect(reads).toBe(3)
+  expect(resident.inspect('a', 'p', night).lastCycleAt).toBe(night)
+})

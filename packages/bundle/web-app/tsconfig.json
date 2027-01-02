@@ -60,6 +60,9 @@
       "path": "../../core/agent"
     },
     {
+      "path": "../../session/session-learning"
+    },
+    {
       "path": "../../core/session"
     },
     {
