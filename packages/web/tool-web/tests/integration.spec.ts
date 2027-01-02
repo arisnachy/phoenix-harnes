@@ -208,3 +208,22 @@ describe('bounded article reading through the registry', () => {
     expect(rendered).not.toContain('Hidden information')
   })
 })
+
+it('offers interactive recovery only within the agent browser scope, without auto-navigation', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ results: [] })))
+  const agent = { session: { events: [{ type: 'turn/start' }], append: () => ({}) } } as unknown as Agent
+  const execute = vi.fn(async () => 'unused')
+  const search = async () => {
+    const result = await ctx.tools.execute({ name: 'web_search', agent, callId: CallId('empty-' + String(++counter)),
+      signal: testToolSignal, arguments: { queries: ['climate statistics'] } })
+    expect(result.isError).toBe(false)
+    return JSON.stringify(result.content)
+  }
+  for (const name of ['mcp__phoenix_browser__navigate', 'mcp__phoenix_browser__inspect_page']) {
+    expect(await search()).not.toContain('Google Search')
+    ctx.tools.register({ name, description: name, parameters: { type: 'object', properties: {} },
+      output: { schema: { type: 'string' }, render: () => [] }, execute })
+  }
+  expect(await search()).toContain('Google Search')
+  expect(execute).not.toHaveBeenCalled()
+})
