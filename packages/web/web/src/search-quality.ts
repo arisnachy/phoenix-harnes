@@ -182,6 +182,76 @@ export function definitionSearchCode(query: string): string | undefined {
   return /^[A-Z]{2,10}$/u.test(candidate) || candidate.length <= 3 ? candidate : undefined
 }
 
+/**
+ * A short-code question with exclusions or additional clauses needs the full
+ * original query. Do not reduce it to alias/context keywords or guess a scope.
+ * @param query - Original search question.
+ * @returns Whether only the literal query should be sent to ordinary discovery.
+ */
+export function requiresLiteralDefinitionQuery(query: string): boolean {
+  const code = definitionSearchCode(query)
+  if (!code) return false
+  if (query.length > 240 || /[\r\n]/u.test(query)) return true
+  const sentence = fold(query.trim()).replace(/^[¿¡]+/u, '').replace(/[.!?]+$/u, '')
+  // Only a direct definition question, with at most two leading courtesy
+  // phrases, is eligible for narrowing. A definition buried in another task
+  // must not drop the preceding instruction or resolve that task early.
+  const direct = sentence.replace(/^(?:(?:por favor|please|dime|tell me|can you|could you|explicame)\s*,?\s+){0,2}/u, '')
+    .replace(/^[¿¡]+/u, '').trim()
+  if (/[.,;:!?]/u.test(direct)) return true
+  const literal = code.toLowerCase()
+  const quotedCode = '["\\u201c]?' + literal + '["\\u201d]?(?![\\p{L}\\p{N}_-])'
+  const before = '(?:(?:significado|definicion)\\s+(?:de[l]?\\s+)?|que\\s+significa\\s+|'
+    + 'what\\s+does\\s+|meaning\\s+of\\s+|definition\\s+of\\s+|define\\s+)'
+    + '(?:(?:la|el|the)\\s+(?:sigla|abreviatura|acronym|abbreviation)\\s+)?'
+  const after = '\\s+(?:significado|sigla|abreviatura|meaning|definition|abbreviation|acronym|stands? for)'
+  if (!new RegExp('^(?:' + before + quotedCode + '|' + quotedCode + after + ')(?=\\s|$)', 'u').test(direct)) return true
+  // Remove just the requested code once: the acronym NO is not a negation.
+  // Any separate exclusion remains visible; do not remove all occurrences.
+  const codePattern = new RegExp('(^|[^\\p{L}\\p{N}])' + literal + '(?=$|[^\\p{L}\\p{N}])', 'u')
+  const context = direct.replace(codePattern, '$1 ')
+  const exclusions = /\b(?:no|not|never|nunca|sin|without|except\w*|salvo|exclu\w*|avoid|evita\w*|unless|menos|minus|ni|nor)\b/u
+  const alternatives = /\b(?:pero|but|instead|rather than|other than|distinto|diferente|or|o|versus|vs|and|y)\b/u
+  const composition = /\b(?:ademas|also|then|luego|despues|asimismo|as well as|junto con)\b/u
+  return exclusions.test(context) || alternatives.test(context) || composition.test(context) || /(?:^|\s)-\s*\p{L}/u.test(context)
+}
+
+/** Explicit topical context for a short-code definition request. Never infer an alias from the user profile.
+ * @param query - Original query, used locally only.
+ * @returns Bounded context terms, or none when the query does not qualify.
+ */
+export function definitionSearchContext(query: string): string[] {
+  if (query.length > 240 || hasExplicitSearchOperators(query) || requiresLiteralDefinitionQuery(query)) return []
+  const code = definitionSearchCode(query)
+  if (!code || (!/^[A-Z]{2,10}$/u.test(code) && !/\b(?:sigla|abreviatura|acronym|abbreviation)\b/iu.test(query))) return []
+  const normalized = fold(query)
+  const match = new RegExp('(?:^|[^\\p{L}\\p{N}])' + code.toLowerCase()
+    + '["\\u201d]?\\s*(?:significa(?:do)?|mean(?:s|ing)?|definition|stands? for|sigla|abreviatura|acronym|abbreviation)?'
+    + '\\s+(?:en|in|for)\\s+([^?!:;]{2,240})', 'u').exec(normalized)
+  const context = match?.[1] ?? ''
+  if (context.length > 100) return []
+  const terms = [...new Set(words(context).filter(term => !STOP.has(term)
+    && !['context', 'contexto', 'sentence', 'oracion'].includes(term)))]
+  return terms.length <= 6 ? terms : []
+}
+
+/**
+ * Context matches literal description terms or a small, domain-level vocabulary.
+ * This is contextual lead selection, not a verified relationship or an inferred expansion.
+ * @param query - Original explicit definition query.
+ * @param description - Actual source description, not a model completion.
+ * @returns True when sufficient contextual metadata exists.
+ */
+export function definitionContextMatches(query: string, description: string): boolean {
+  const terms = definitionSearchContext(query)
+  if (terms.length === 0) return false
+  const actual = new Set(words(description.slice(0, 1500)))
+  const geographic = new Set(['geografia', 'geography', 'geografico', 'geografica', 'geographic'])
+  const places = ['pais', 'country', 'territorio', 'territory', 'region', 'isla', 'island', 'ciudad', 'city',
+    'continente', 'continent', 'provincia', 'province', 'municipio', 'municipality']
+  return terms.every(term => actual.has(term) || (geographic.has(term) && places.some(place => actual.has(place))))
+}
+
 /** Only metadata with actual definition context can supply a short-code lead. */
 function meaningMetadata(source: WebSearchSource, code: string, query: string): boolean {
   const rawMetadata = [source.title?.slice(0, 500), source.snippet?.slice(0, 1500)].join(' ')
@@ -196,8 +266,14 @@ function meaningMetadata(source: WebSearchSource, code: string, query: string): 
   const contextualTerms = context === undefined ? [] : words(context)
     .filter(word => !STOP.has(word) && !['context', 'contexto', 'sentence', 'oracion'].includes(word)).slice(0, 6)
   const metadataWords = new Set(words(metadata))
-  if (contextualTerms.length > 0 && contextualTerms.filter(word => metadataWords.has(word)).length < Math.min(2, contextualTerms.length))
-    return false
+  if (contextualTerms.length > 0
+    && contextualTerms.filter(word => metadataWords.has(word)).length < Math.min(2, contextualTerms.length)) {
+    // Wikidata alias lookup provides a literal entity description, not a full
+    // text search snippet. Geographic context may be represented by a place type.
+    const wikidataDescription = /^https:\/\/www\.wikidata\.org\/wiki\/Q[1-9]\d{0,15}$/u.test(source.url)
+      ? source.snippet?.split(' — ')[1] : undefined
+    if (!wikidataDescription || !definitionContextMatches(query, wikidataDescription)) return false
+  }
   if (/\b(?:significa(?:do)?|definicion|siglas?|abreviatura|acronimo|meaning|definition|abbreviation|acronym|stands? for)\b/u
     .test(metadata))
     return true
@@ -290,7 +366,7 @@ export function technicalReferenceIntent(query: string): boolean {
  * @returns Small deterministic reformulations, not sources or claims.
  */
 export function searchQueryVariants(query: string): string[] {
-  if (hasExplicitSearchOperators(query)) return []
+  if (hasExplicitSearchOperators(query) || requiresLiteralDefinitionQuery(query)) return []
   const code = definitionSearchCode(query)
   const bounded = cleanQuery(query)
   const variants: string[] = []

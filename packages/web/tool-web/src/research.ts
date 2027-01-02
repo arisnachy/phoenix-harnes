@@ -6,7 +6,7 @@
 import type { Context } from '@phoenix-ai/cordis'
 import { defineTool, ToolArgsError } from '@phoenix-ai/dsh-tools'
 import { definitionSearchCode, gatherSearchQueries, hasExplicitSearchOperators, missingSearchAnchors,
-  preciseSearchAnchors, prioritizeSearchLeads,
+  preciseSearchAnchors, prioritizeSearchLeads, requiresLiteralDefinitionQuery,
   searchConstraintNotice, searchConstraintsUnconfirmed, searchQueryVariants, technicalReferenceIntent,
   type WebSearchResult, type WebSearchSource } from '@phoenix-ai/dsh-web'
 import { assessResearchRelevance, conciseResearchQuery } from './research-relevance.ts'
@@ -266,7 +266,7 @@ export function planResearch(question: string, requestedDomain?: string, batch =
   if (!Object.hasOwn(RESEARCH_SOURCES, domain)) {
     throw new ToolArgsError([`unknown domain: ${domain}; use research_sources to inspect supported domains`])
   }
-  if (hasExplicitSearchOperators(q)) {
+  if (hasExplicitSearchOperators(q) || requiresLiteralDefinitionQuery(q)) {
     if (batch !== 0) throw new ToolArgsError(['explicitly constrained search only has batch 0'])
     return { question: q, domain, batch, totalBatches: 1, candidates: [], queries: [q] }
   }

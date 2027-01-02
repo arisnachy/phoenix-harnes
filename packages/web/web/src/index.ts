@@ -21,10 +21,12 @@ import { WebError } from './types.ts'
 import { awaitSearchWork, constrainSearchResult, hasSearchLeadQuality, missingSearchAnchors, preciseSearchAnchors,
   prioritizeSearchLeads, selectSearchLeads } from './search-quality.ts'
 
-export { awaitSearchWork, constrainSearchResult, definitionSearchCode, filterSearchConstraints,
+export { awaitSearchWork, constrainSearchResult, definitionSearchCode, definitionSearchContext, definitionContextMatches,
+  filterSearchConstraints,
   gatherSearchQueries, hasExplicitSearchOperators,
   hasSearchLeadQuality, missingSearchAnchors, preciseSearchAnchors,
-  prioritizeSearchLeads, queryWithoutSearchOperators, searchConstraintNotice, searchConstraintsUnconfirmed,
+  prioritizeSearchLeads, queryWithoutSearchOperators, requiresLiteralDefinitionQuery,
+  searchConstraintNotice, searchConstraintsUnconfirmed,
   searchQueryVariants, selectSearchLeads, technicalReferenceIntent } from './search-quality.ts'
 
 export {

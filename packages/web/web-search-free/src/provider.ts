@@ -1,11 +1,12 @@
 /** Free-first source discovery. Engines may block automated search; never evade challenges. */
-import { WebError, awaitSearchWork, constrainSearchResult, filterSearchConstraints,
+import { WebError, awaitSearchWork, constrainSearchResult, definitionSearchCode, definitionSearchContext,
+  definitionContextMatches, filterSearchConstraints,
   hasSearchLeadQuality, missingSearchAnchors, preciseSearchAnchors,
   prioritizeSearchLeads, searchQueryVariants, selectSearchLeads, type WebSearchProvider, type WebSearchRequest,
   type WebSearchResult, type WebSearchSource } from '@phoenix-ai/dsh-web'
 
-/** Public HTML search engine supported by the keyless provider. */
-export type FreeSearchEngine = 'bing' | 'duckduckgo' | 'wikipedia'
+/** Public HTML or official JSON discovery engine supported by the keyless provider. */
+export type FreeSearchEngine = 'bing' | 'duckduckgo' | 'wikipedia' | 'wikidata'
 /** Injectable fetch boundary used by tests and host integrations. */
 export type FreeSearchFetcher = (input: string, init?: RequestInit) => Promise<Response>
 
@@ -18,7 +19,7 @@ export interface FreeSearchProviderOptions {
 
 type SearchHit = WebSearchSource & { readonly title: string }
 
-const DEFAULT_ENGINES: readonly FreeSearchEngine[] = ['bing', 'duckduckgo', 'wikipedia']
+const DEFAULT_ENGINES: readonly FreeSearchEngine[] = ['bing', 'duckduckgo', 'wikipedia', 'wikidata']
 const PHOENIX_USER_AGENT = 'PHOENIX-ResearchBot/1.0 (+https://github.com/arisnachy/phoenix-harnes)'
 const DEFAULT_TIMEOUT_MS = 8_000
 const MAX_ENGINE_BYTES = 2 * 1024 * 1024
@@ -28,7 +29,7 @@ type EngineResponse = { status: number; text: string }
 /** Stable provider id used by `ctx.web`. */
 export const FREE_SEARCH_PROVIDER_ID = 'free-html'
 
-/** Searches public Bing and DuckDuckGo HTML endpoints without credentials. */
+/** Searches public HTML and official JSON endpoints without credentials. */
 export class FreeSearchProvider implements WebSearchProvider {
   readonly id = FREE_SEARCH_PROVIDER_ID
   private readonly engines: readonly FreeSearchEngine[]
@@ -59,12 +60,46 @@ export class FreeSearchProvider implements WebSearchProvider {
     let anchoredTruncated = false
     let sawParsedLeads = false
     const exact = preciseSearchAnchors(request.query).length > 0
-    const budgetMs = Math.min(120_000, request.collectionBudgetMs ?? this.timeoutMs * this.engines.length)
+    const genericEngines = this.engines.filter(engine => engine !== 'wikidata')
+    const contextCode = this.engines.includes('wikidata') && definitionSearchContext(request.query).length > 0
+      ? definitionSearchCode(request.query) : undefined
+    const defaultBudget = genericEngines.length * this.timeoutMs
+      + (contextCode === undefined ? 0 : Math.min(1500, this.timeoutMs))
+    const budgetMs = Math.min(120_000, request.collectionBudgetMs ?? Math.max(1, defaultBudget))
     if (!Number.isFinite(budgetMs) || budgetMs <= 0)
       throw new WebError('invalid search collection budget', 'WEB_PROVIDER_TIMEOUT')
     const end = performance.now() + budgetMs
+    // Send only the literal abbreviation, never the surrounding user context.
+    // The official public API returns aliases and descriptions; no credential or payment is used.
+    if (contextCode !== undefined && (this.engineCooldown.get('wikidata') ?? 0) <= Date.now()) {
+      const remaining = Math.floor(end - performance.now())
+      if (remaining > 0) {
+        const language = /\b(?:what|meaning|definition|define|stands for)\b/iu.test(request.query) ? 'en' : 'es'
+        const response = await this.fetchEngine('wikidata', contextCode,
+          Math.min(1500, this.timeoutMs, remaining), signal, language)
+        signal?.throwIfAborted()
+        if ([202, 403, 429, 503].includes(response.status) || isChallengePage(response.text))
+          this.engineCooldown.set('wikidata', Date.now() + 120_000)
+        else if (response.status >= 200 && response.status < 300) {
+          try {
+            const candidates = parseWikidata(JSON.parse(response.text), contextCode, request.query, language)
+            const selected = capSources(candidates, request.maxResults)
+            if (selected.length > 0 && hasSearchLeadQuality(request.query, selected)) {
+              const ambiguous = candidates.length > 1
+              const result = { sources: selected, truncated: selected.length < candidates.length,
+                content: ambiguous
+                  ? 'Ambiguous exact aliases in the requested context. Do not select an expansion without clarification.'
+                  : 'Context-matched Wikidata alias metadata is a discovery lead, not a verified factual answer. '
+                    + 'The bounded lookup is not exhaustive.' }
+              this.rememberResult(cacheKey, result)
+              return result
+            }
+          } catch { /* Malformed public metadata cannot establish coverage. Continue ordinary search. */ }
+        }
+      }
+    }
     const queries = [request.query, ...(request.allowQueryExpansion === false ? [] : searchQueryVariants(request.query))]
-    const routes = queries.flatMap(query => this.engines.map(engine => ({ query, engine })))
+    const routes = queries.flatMap(query => genericEngines.map(engine => ({ query, engine })))
     for (const { query, engine } of routes) {
       signal?.throwIfAborted()
       if ((this.engineCooldown.get(engine) ?? 0) > Date.now()) continue
@@ -114,13 +149,7 @@ export class FreeSearchProvider implements WebSearchProvider {
           truncated: exact ? anchoredTruncated || anchored.length > sources.length
             : request.maxResults !== undefined && sources.length > request.maxResults,
         })
-        this.queryCache.set(cacheKey, { expires: Date.now() + 30_000, result })
-        if (this.queryCache.size > 128) {
-          for (const oldest of this.queryCache.keys()) {
-            this.queryCache.delete(oldest)
-            break
-          }
-        }
+        this.rememberResult(cacheKey, result)
         return result
       }
     }
@@ -150,22 +179,38 @@ export class FreeSearchProvider implements WebSearchProvider {
     throw new WebError('no free search engine returned results', 'WEB_PROVIDER_TRANSIENT')
   }
 
-  private async fetchEngine(engine: FreeSearchEngine, query: string, budgetMs: number, signal?: AbortSignal): Promise<EngineResponse> {
+  private rememberResult(cacheKey: string, result: WebSearchResult): void {
+    this.queryCache.set(cacheKey, { expires: Date.now() + 30_000, result })
+    if (this.queryCache.size > 128) {
+      for (const oldest of this.queryCache.keys()) {
+        this.queryCache.delete(oldest)
+        break
+      }
+    }
+  }
+
+  private async fetchEngine(engine: FreeSearchEngine, query: string, budgetMs: number,
+    signal?: AbortSignal, language = 'es'): Promise<EngineResponse> {
     const endpoint = engine === 'bing'
       ? 'https://www.bing.com/search'
       : engine === 'duckduckgo'
         ? 'https://html.duckduckgo.com/html/'
-        : 'https://es.wikipedia.org/w/api.php'
-    const url = engine === 'wikipedia'
-      ? `${endpoint}?action=query&list=search&format=json&srsearch=${encodeURIComponent(query)}&srlimit=10`
-      : `${endpoint}?q=${encodeURIComponent(query).replace(/%20/g, '+')}`
+        : engine === 'wikidata' ? 'https://www.wikidata.org/w/api.php' : 'https://es.wikipedia.org/w/api.php'
+    const url = engine === 'wikidata'
+      ? `${endpoint}?action=wbsearchentities&search=${encodeURIComponent(query)}`
+        + `&language=${language}&uselang=${language}&format=json&limit=8`
+      : engine === 'wikipedia'
+        ? `${endpoint}?action=query&list=search&format=json&srsearch=${encodeURIComponent(query)}&srlimit=10`
+        : `${endpoint}?q=${encodeURIComponent(query).replace(/%20/g, '+')}`
     const controller = new AbortController()
     const timer = setTimeout(() => { controller.abort(new Error('free search timeout')) }, budgetMs)
     const combined = signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal])
     try {
       const response = await awaitSearchWork(combined, async () => {
         const result = await this.fetcher(url, { signal: combined,
-          headers: { accept: engine === 'wikipedia' ? 'application/json' : 'text/html', 'user-agent': PHOENIX_USER_AGENT } })
+          headers: { accept: engine === 'wikipedia' || engine === 'wikidata' ? 'application/json' : 'text/html',
+            'user-agent': PHOENIX_USER_AGENT },
+          ...(engine === 'wikidata' ? { credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' } : {}) })
         if (combined.aborted) {
           void result.body?.cancel().catch(() => {})
           combined.throwIfAborted()
@@ -219,6 +264,34 @@ function isChallengePage(html: string): boolean {
   const excerpt = html.slice(0, 16_000)
   const marker = /cf-chl-|g-recaptcha|hcaptcha|data-sitekey=|verify (?:you are|that you) (?:a )?human|automated traffic|unusual traffic/iu
   return /<title[^>]*>\s*(?:just a moment|access denied|captcha|verify you are human)/iu.test(excerpt) || marker.test(excerpt)
+}
+
+/** Strict public entity metadata; generate citations from validated Q IDs only. */
+function parseWikidata(raw: unknown, code: string, query: string, language: string): SearchHit[] {
+  if (typeof raw !== 'object' || raw === null || !('search' in raw) || !Array.isArray(raw.search)) return []
+  const matches: SearchHit[] = []
+  const seen = new Set<string>()
+  const exact = (value: unknown): boolean => typeof value === 'string' && value.toLowerCase() === code.toLowerCase()
+  const safeText = (value: unknown, limit: number): value is string => typeof value === 'string'
+    && value.length > 0 && value.length <= limit && !/[\u0000-\u001f\u007f<>]/u.test(value)
+  const rows: unknown[] = raw.search
+  for (const value of rows.slice(0, 8)) {
+    if (typeof value !== 'object' || value === null) continue
+    const row = value as Record<string, unknown>
+    if (typeof row.id !== 'string' || !/^Q[1-9]\d{0,15}$/u.test(row.id) || seen.has(row.id)
+      || !safeText(row.label, 240) || !safeText(row.description, 500)
+      || typeof row.match !== 'object' || row.match === null) continue
+    const match = row.match as Record<string, unknown>
+    if (match.language !== language || !exact(match.text)) continue
+    const literal = match.type === 'alias' && Array.isArray(row.aliases) && row.aliases.slice(0, 16).some(exact)
+      || match.type === 'label' && exact(row.label)
+    if (!literal || !definitionContextMatches(query, row.description)) continue
+    seen.add(row.id)
+    matches.push({ title: row.label, url: 'https://www.wikidata.org/wiki/' + row.id,
+      snippet: code + ': ' + row.label + ' — ' + row.description })
+  }
+  return matches.map(source => ({ ...source, snippet: source.snippet + (matches.length > 1
+    ? ' [Ambiguous context-matched alias; other candidate(s) exist.]' : ' [Context-matched discovery lead; unverified.]') }))
 }
 
 function parseWikipedia(raw: unknown): SearchHit[] {
