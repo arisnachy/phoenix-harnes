@@ -1080,6 +1080,35 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
+internal static class ClickSequence {
+  // The native observations and pointer operations are injected so ordering,
+  // rejection and button release can be qualified without real desktop input.
+  internal static void Run(int count, Action beforeMove, Action move, Action beforeDown,
+      Action down, Action up, Action<int> pause) {
+    int dispatched = 0;
+    try {
+      beforeMove();
+      move();
+      for (int i = 0; i < count; i++) {
+        beforeDown();
+        // The dispatch may already have happened if its API throws.
+        dispatched++;
+        try {
+          down();
+          pause(35);
+        } finally {
+          up();
+        }
+        if (i + 1 < count) pause(70);
+      }
+    } catch (Exception ex) {
+      if (dispatched != 0)
+        throw new InvalidOperationException("click partially dispatched or uncertain; inspect before any new action, do not retry the click", ex);
+      throw;
+    }
+  }
+}
+
 public static class PhoenixDesktop {
   private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
   private const uint MOUSEEVENTF_LEFTUP = 0x0004;
@@ -1097,6 +1126,15 @@ public static class PhoenixDesktop {
 
   [DllImport("user32.dll", SetLastError = true)]
   private static extern bool SetCursorPos(int x, int y);
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct POINT {
+    public int X;
+    public int Y;
+  }
+
+  [DllImport("user32.dll", SetLastError = true)]
+  private static extern bool GetCursorPos(out POINT point);
 
   [DllImport("user32.dll")]
   private static extern void mouse_event(uint flags, uint dx, uint dy, int data, UIntPtr extraInfo);
@@ -1391,14 +1429,30 @@ public static class PhoenixDesktop {
     return DescribeWindow(hWnd) + " restored=" + restored.ToString().ToLowerInvariant();
   }
 
-  private static void GuardTarget(string selector) {
-    if (String.IsNullOrWhiteSpace(selector)) return;
+  private static IntPtr GuardTarget(string selector) {
+    if (String.IsNullOrWhiteSpace(selector)) return IntPtr.Zero;
     // Guarded input never changes window focus: geometry must be fresh.
     IntPtr expected = ResolveWindow(selector);
     if (IsIconic(expected)) throw new InvalidOperationException("target window minimized; focus and recapture first");
     if (GetForegroundWindow() != expected)
       throw new InvalidOperationException("target lost foreground; focus and recapture before input. expected="
         + DescribeWindow(expected) + " actual=" + DescribeWindow(GetForegroundWindow()));
+    return expected;
+  }
+
+  private static void GuardClickPoint(IntPtr expected, uint owner, int x, int y, bool requireCursor) {
+    // Existing unscoped legacy authority is unchanged. Scoped clicks never
+    // dispatch to another HWND, including a new foreground or covering popup.
+    if (expected == IntPtr.Zero) return;
+    if (owner == 0 || !IsWindow(expected) || !IsWindowVisible(expected) || IsIconic(expected)
+        || CaptureOwner(expected) != owner || GetForegroundWindow() != expected
+        || !OwnsPoint(expected, x, y))
+      throw new InvalidOperationException("scoped click target or point ownership changed; recapture before input");
+    if (requireCursor) {
+      POINT point;
+      if (!GetCursorPos(out point) || point.X != x || point.Y != y)
+        throw new InvalidOperationException("cursor moved away from scoped click point; recapture before input");
+    }
   }
 
   public static void Move(int x, int y) {
@@ -1424,14 +1478,19 @@ public static class PhoenixDesktop {
     mouse_event(flags.Item2, 0, 0, 0, UIntPtr.Zero);
   }
 
-  public static void Click(int x, int y, string button, int count) {
-    Move(x, y);
-    for (int i = 0; i < count; i++) {
-      ButtonDown(button);
-      Thread.Sleep(35);
-      ButtonUp(button);
-      if (i + 1 < count) Thread.Sleep(70);
-    }
+  public static void Click(int x, int y, string button, int count, string selector) {
+    // Resolve once, before moving, and retain the exact HWND/owner for all
+    // presses. Recheck ownership and actual cursor as close to down as possible.
+    // Windows does not make these checks and global input atomic.
+    IntPtr expected = GuardTarget(selector);
+    uint owner = expected == IntPtr.Zero ? 0 : CaptureOwner(expected);
+    ClickSequence.Run(count,
+      () => GuardClickPoint(expected, owner, x, y, false),
+      () => Move(x, y),
+      () => GuardClickPoint(expected, owner, x, y, true),
+      () => ButtonDown(button),
+      () => ButtonUp(button),
+      ms => Thread.Sleep(ms));
   }
 
   public static void Drag(int x, int y, int x2, int y2, string button) {
@@ -1688,13 +1747,11 @@ switch ($action) {
     [PhoenixDesktop]::ForegroundSummary()
   }
   'click' {
-    [PhoenixDesktop]::Guard($target)
-    [PhoenixDesktop]::Click([int]$env:PHX_X, [int]$env:PHX_Y, $button, 1)
+    [PhoenixDesktop]::Click([int]$env:PHX_X, [int]$env:PHX_Y, $button, 1, $target)
     [PhoenixDesktop]::ForegroundSummary()
   }
   'double_click' {
-    [PhoenixDesktop]::Guard($target)
-    [PhoenixDesktop]::Click([int]$env:PHX_X, [int]$env:PHX_Y, $button, 2)
+    [PhoenixDesktop]::Click([int]$env:PHX_X, [int]$env:PHX_Y, $button, 2, $target)
     [PhoenixDesktop]::ForegroundSummary()
   }
   'drag' {
