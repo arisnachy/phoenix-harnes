@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "0af5c46dadb3259d9b5e94d8ae5275935e521e5e",
-  "publishedAt": "2027-01-02T14:22:05Z",
+  "sourceCommit": "e507e12727af1a162a2fefd296adbd5fb59818ce",
+  "publishedAt": "2027-01-02T15:21:30Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "e507e12727af1a162a2fefd296adbd5fb59818ce",
+      "publishedAt": "2027-01-02T15:21:30Z",
+      "summary": "Merge pull request #2949 from arisnachy/fix/free-search-backup-0102",
+      "prNumber": 2949,
+      "changes": [
+        "fix: read relevant public passages through scoped search calls and distinguish edit CAPTCHA metadata",
+        "fix: require topic evidence for factual search attributes",
+        "fix: guide empty searches to scoped interactive browser lookup without API keys"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "0af5c46dadb3259d9b5e94d8ae5275935e521e5e",
       "publishedAt": "2027-01-02T14:22:05Z",
@@ -1558,17 +1570,6 @@
         "fix(ui): align collapsed sidebar workspace and search icons (#2622)",
         "feat(local): private performance diagnostics and downloadable measurements (#2623)",
         "fix(local): preserve full configured Kira identity and conversational personality (#2625)"
-      ],
-      "changesTruncated": false
-    },
-    {
-      "sha": "34a12ebb763f7680d84ac488a4c77adcb48bf6ea",
-      "publishedAt": "2026-12-10T22:54:26Z",
-      "summary": "Merge pull request #2624 from arisnachy/promotion/main-b8039a785bd1b37f790cf8bd6afd040e1bbba983",
-      "prNumber": 2624,
-      "changes": [
-        "fix(local): resident cognitive prefix across greetings and followups (#2620)",
-        "fix(release): continuous protected automatic promotion (#2621)"
       ],
       "changesTruncated": false
     }
