@@ -162,6 +162,90 @@ public final class MainActivity extends Activity {
         params.gravity=mine?Gravity.END:Gravity.START;
         feed.addView(icon,params);
     }
+    private Dialog selectionDialog;
+    private void bindSelection(View node,View.OnLongClickListener listener){
+        if(node instanceof Button)return;
+        if(node instanceof TextView)node.setOnLongClickListener(listener);
+        else if(node instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)node;
+            for(int i=0;i<group.getChildCount();i++)bindSelection(group.getChildAt(i),listener);
+        }
+    }
+    static void collectVisible(View node,StringBuilder out,View pressed,int[] range){
+        if(node.getVisibility()!=View.VISIBLE||node instanceof Button)return;
+        if(node instanceof TextView){
+            String value=((TextView)node).getText().toString();
+            if(value.isEmpty())return;
+            if(out.length()>0)out.append(node.getParent() instanceof TableRow?"\t":"\n");
+            int start=out.length();
+            out.append(value);
+            if(node==pressed){range[0]=start;range[1]=out.length();}
+        }else if(node instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)node;
+            for(int i=0;i<group.getChildCount();i++)collectVisible(group.getChildAt(i),out,pressed,range);
+            if(node instanceof TableRow)out.append('\n');
+        }
+    }
+    static void extendSelection(TextView body,boolean up){
+        android.text.Layout layout=body.getLayout();
+        if(layout==null)return;
+        int start=Math.max(0,Math.min(body.getSelectionStart(),body.getSelectionEnd()));
+        int end=Math.max(start,Math.max(body.getSelectionStart(),body.getSelectionEnd()));
+        if(up)start=layout.getLineStart(Math.max(0,layout.getLineForOffset(start)-1));
+        else end=layout.getLineEnd(Math.min(layout.getLineCount()-1,layout.getLineForOffset(Math.max(0,end-1))+1));
+        android.text.Selection.setSelection((android.text.Spannable)body.getText(),up?end:start,up?start:end);
+        body.bringPointIntoView(up?start:end);
+    }
+    private void selectResponse(int first,int end,View pressed){
+        if(selectionDialog!=null||end>feed.getChildCount())return;
+        StringBuilder value=new StringBuilder();
+        int[] range={0,0};
+        for(int j=first;j<end;j++)collectVisible(feed.getChildAt(j),value,pressed,range);
+        if(value.length()==0)return;
+        Dialog dialog=new Dialog(this,android.R.style.Theme_Material_Light_NoActionBar);
+        selectionDialog=dialog;
+        dialog.setOnDismissListener(d->selectionDialog=null);
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        LinearLayout column=new LinearLayout(this);column.setOrientation(LinearLayout.VERTICAL);
+        column.setBackgroundColor(PAPER);column.setPadding(dp(16),dp(14),dp(16),dp(14));
+        column.setOnApplyWindowInsetsListener((view,insets)->{
+            android.graphics.Insets safe=insets.getSystemWindowInsets();
+            view.setPadding(dp(16)+safe.left,dp(14)+safe.top,dp(16)+safe.right,dp(14)+safe.bottom);
+            return insets;
+        });
+        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(label(MobileLocale.text("Seleccionar texto"),18,INK,true),new LinearLayout.LayoutParams(0,-2,1));
+        Button close=button("×",false);close.setContentDescription(MobileLocale.text("Cerrar"));
+        close.setOnClickListener(v->dialog.dismiss());header.addView(close,dp(48),dp(48));column.addView(header);
+        TextView body=new TextView(this);
+        body.setTextSize(17);body.setTextColor(INK);body.setTextIsSelectable(true);
+        body.setLineSpacing(dp(5),1);body.setVerticalScrollBarEnabled(true);body.setPadding(0,dp(14),0,dp(14));
+        body.setText(value.toString(),TextView.BufferType.SPANNABLE);
+        column.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout actions=new LinearLayout(this);
+        for(boolean up:new boolean[]{true,false}){
+            Button arrow=button(up?"↑":"↓",false);
+            arrow.setContentDescription(MobileLocale.text(up?"Ampliar hacia arriba":"Ampliar hacia abajo"));
+            arrow.setOnClickListener(v->extendSelection(body,up));actions.addView(arrow,dp(48),dp(48));
+        }
+        Button all=button(MobileLocale.text("Todo"),false);
+        all.setOnClickListener(v->android.text.Selection.selectAll((android.text.Spannable)body.getText()));
+        actions.addView(all,new LinearLayout.LayoutParams(0,-2,1));
+        Button copy=button(MobileLocale.text("Copiar"),true);
+        copy.setOnClickListener(v->{
+            int a=body.getSelectionStart(),b=body.getSelectionEnd();
+            if(a<0||b<0||a==b){feedback("Seleccionar texto");return;}
+            copyPublic(value.substring(Math.min(a,b),Math.max(a,b)));
+            dialog.dismiss();
+        });
+        actions.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
+        column.addView(actions);dialog.setContentView(column);dialog.show();
+        body.post(()->{
+            body.requestFocus();
+            android.text.Selection.setSelection((android.text.Spannable)body.getText(),range[0],range[1]>0?range[1]:value.length());
+            body.bringPointIntoView(range[0]);
+        });
+    }
     private void copyPublic(String value){
         if(value.isEmpty()){feedback("Sin texto para copiar");return;}
         if(value.length()<=300000)try{
@@ -574,7 +658,8 @@ public final class MainActivity extends Activity {
             }
             table.addView(line);
         }
-        pane.addView(table); card.addView(pane);
+        if(labels.length()<=2&&!bars){table.setShrinkAllColumns(true);table.setStretchAllColumns(true);card.addView(table,-1,-2);}
+        else{pane.addView(table);card.addView(pane);}
         for(String key:new String[]{"caption","source","note"}){
             final String value=figure.optString(key,"");
             if(!value.isEmpty())card.addView(label((key.equals("source")?MobileLocale.text("Fuente: "):key.equals("note")?MobileLocale.text("Nota: "):"")+value,12,GRAY,false));
@@ -995,6 +1080,7 @@ public final class MainActivity extends Activity {
                 author.setPadding(dp(4),dp(14),dp(4),dp(4));
                 feed.addView(author,new LinearLayout.LayoutParams(-1,-2));
                 if(!mine)completedProgress(row.optJSONObject("publicProgress"));
+                int firstContent=feed.getChildCount();
                 String messageText=row.optString("text");
                 if(!messageText.isEmpty()){
                     View line;
@@ -1017,7 +1103,17 @@ public final class MainActivity extends Activity {
                 if (delivery && figures != null) {
                     for (int k=0; k<figures.length(); k++) figure(figures.optJSONObject(k));
                 }
+                int endContent=feed.getChildCount();
                 appendCopyFooter(feed,row,mine,this::copyPublic);
+                if(endContent>firstContent&&feed.getChildCount()>endContent){
+                    View footer=feed.getChildAt(endContent);
+                    View.OnLongClickListener select=v->{
+                        selectResponse(firstContent,endContent,v);
+                        return true;
+                    };
+                    footer.setOnLongClickListener(select);
+                    for(int j=firstContent;j<endContent;j++)bindSelection(feed.getChildAt(j),select);
+                }
                 renderedRows.add(row.toString());
                 rowEnds.add(feed.getChildCount());
             }
@@ -1521,7 +1617,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStart(){super.onStart();if(!callBound)callBound=bindService(new android.content.Intent(this,CallService.class),callConnection,BIND_AUTO_CREATE);}
     @Override protected void onStop(){if(callBound){if(callService!=null)callService.unobserve(callObserver);unbindService(callConnection);callBound=false;callService=null;}super.onStop();}
     @Override protected void onResume() { super.onResume(); if(finix!=null)finix.onResume(); active=true; NativeNoticeWatch.foreground(true); LocalNoticeService.foreground(true); if(LocalNoticeService.enabled(prefs)){LocalNoticeService.ensureScheduled(this);if(!LocalNoticeService.running())LocalNoticeService.start(this);}else NativeNoticeWatch.ensureScheduled(this); screenCaptureAllowed=prefs.contains("target")&&prefs.getBoolean("allow_screenshots",false);if(screenCaptureAllowed)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);else getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); if(callService!=null)updateCallView(callService.snapshot()); resumeMicrophonePermission();resumeNativeNoticePermission();refresh();resumeUpdate(); }
-    @Override protected void onPause() { active=false;NativeNoticeWatch.foreground(false);LocalNoticeService.foreground(false);screenCaptureAllowed=false;getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); if(qrCamera!=null){qrCamera.close();qrCamera=null;} if(callScreen!=null)callScreen.hide(); if(mediaDialog!=null)mediaDialog.dismiss(); if(finix!=null)finix.onPause(); if(capture!=null) capture.cancel(); ui.removeCallbacks(poll);ui.removeCallbacks(updatePoll); super.onPause(); }
+    @Override protected void onPause() { if(selectionDialog!=null)selectionDialog.dismiss();active=false;NativeNoticeWatch.foreground(false);LocalNoticeService.foreground(false);screenCaptureAllowed=false;getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); if(qrCamera!=null){qrCamera.close();qrCamera=null;} if(callScreen!=null)callScreen.hide(); if(mediaDialog!=null)mediaDialog.dismiss(); if(finix!=null)finix.onPause(); if(capture!=null) capture.cancel(); ui.removeCallbacks(poll);ui.removeCallbacks(updatePoll); super.onPause(); }
     @Override protected void onDestroy() { epoch++; if(mediaDialog!=null)mediaDialog.dismiss(); if(qrCamera!=null){qrCamera.close();qrCamera=null;} dismissCallView(); if(finix!=null)finix.destroy(); if(capture!=null) capture.cancel(); worker.shutdownNow(); attachmentWorker.shutdownNow(); super.onDestroy(); }
 
 }

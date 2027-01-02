@@ -138,7 +138,9 @@ final class MobileMarkdown {
                         }
                         table.addView(tr);
                     }
-                    scroll.addView(table);item.addView(scroll,-1,-2);break;
+                    if(columns.length()<=2){table.setStretchAllColumns(true);table.setShrinkAllColumns(true);item.addView(table,-1,-2);}
+                    else{scroll.addView(table);item.addView(scroll,-1,-2);}
+                    break;
                 case "chart": case "forecast_chart": case "timeline": case "tabs":
                     if(node.has("title"))item.addView(text(node.optString("title"),16));
                     JSONArray list=node.optJSONArray(type.equals("timeline")?"items":type.equals("tabs")?"tabs":"points");
@@ -187,6 +189,9 @@ final class MobileMarkdown {
             android.widget.TableRow row=new android.widget.TableRow(context);row.setGravity(Gravity.TOP);boolean header=section instanceof TableHead;
             for(Node c=r.getFirstChild();c!=null;c=c.getNext())if(c instanceof TableCell){SpannableStringBuilder s=inline(c);if(header)span(s,new StyleSpan(Typeface.BOLD),0);TextView cell=text(s,14);cell.setMinWidth(dp(86));cell.setMaxWidth(dp(260));cell.setPadding(dp(10),dp(8),dp(10),dp(8));cell.setBackgroundColor(header?0xfff3e3d4:rows%2==0?0xfffaf8f4:0xffffffff);android.widget.TableRow.LayoutParams p=new android.widget.TableRow.LayoutParams(-2,-1);p.setMargins(dp(1),dp(1),0,0);row.addView(cell,p);}
             table.addView(row,new TableLayout.LayoutParams(-2,-2));rows++;
+        }
+        if(table.getChildCount()>0&&((android.widget.TableRow)table.getChildAt(0)).getChildCount()<=2){
+            table.setStretchAllColumns(true);table.setShrinkAllColumns(true);box.addView(table,-1,-2);return;
         }
         sc.addView(table,new HorizontalScrollView.LayoutParams(-2,-2));box.addView(sc,new LinearLayout.LayoutParams(-1,-2));
     }

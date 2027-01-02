@@ -23,3 +23,5 @@ Increasing every poll size would slow normal chat. Raw session exports would inc
 ## Consequences
 
 The phone requires an updated Host to copy full conversations. Attachments are represented by labels.
+
+Android 0.34 supports continuous selection across paragraphs and cards, and wraps two-column tables. Research prioritizes independent publishers and rejects maintenance placeholders.
