@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "3f490d75a3f25db428e6424528fc99397faccd3e",
-  "publishedAt": "2027-01-02T06:26:06Z",
+  "sourceCommit": "43666cc93a8dfa85760c9f6f42424de8fafa0555",
+  "publishedAt": "2027-01-02T07:27:59Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "43666cc93a8dfa85760c9f6f42424de8fafa0555",
+      "publishedAt": "2027-01-02T07:27:59Z",
+      "summary": "Merge pull request #2942 from arisnachy/fix/universal-discovery-control-20270102",
+      "prNumber": 2942,
+      "changes": [
+        "fix: qualify universal discovery, precise controls and streamed Canvas receipts"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "3f490d75a3f25db428e6424528fc99397faccd3e",
       "publishedAt": "2027-01-02T06:26:06Z",
@@ -1566,11 +1576,6 @@
         "feat(ollama): automatic KV and resident CPU acceleration profiles (#2611)"
       ],
       "changesTruncated": false
-    },
-    {
-      "sha": "9370b55b04948d498ed1f3c4042ca07d9d8e915c",
-      "publishedAt": "2026-12-10T20:03:07Z",
-      "summary": "9370b55b04948d498ed1f3c4042ca07d9d8e915c"
     }
   ]
 }
