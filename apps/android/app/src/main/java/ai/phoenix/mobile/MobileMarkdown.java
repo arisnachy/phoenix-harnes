@@ -57,7 +57,7 @@ final class MobileMarkdown {
     }
     // Render only the declarative read-only subset. Never execute model actions or retrieve URLs.
     private boolean canvas(String raw,LinearLayout parent){
-        if(raw.length()>48000 || !raw.contains("\"ui_canvas\"") || !raw.trim().startsWith("{"))return false;
+        if(raw.length()>160000 || !raw.contains("\"ui_canvas\"") || !raw.trim().startsWith("{"))return false;
         try{
             JSONTokener tokener=new JSONTokener(raw);
             JSONObject root=new JSONObject(tokener);
@@ -69,7 +69,9 @@ final class MobileMarkdown {
             TextView title=text(props.getString("title"),17);
             title.setTypeface(Typeface.DEFAULT_BOLD);
             card.addView(title);
-            nodes(props.getJSONArray("children"),card,0,new int[]{80},false);
+            if(props.has("subtitle"))card.addView(text(props.optString("subtitle"),14));
+            try{nodes(props.getJSONArray("children"),card,0,new int[]{160},false);}
+            catch(JSONException incomplete){card.addView(text(MobileLocale.text("Ver en Desktop"),13));}
             parent.addView(card,new LinearLayout.LayoutParams(-1,-2));
             return true;
         }catch(JSONException|IllegalArgumentException invalid){return false;}
@@ -83,7 +85,7 @@ final class MobileMarkdown {
             JSONObject node=children.getJSONObject(i);
             String type=node.getString("type");
             LinearLayout item=column();
-            switch(type){
+            try{switch(type){
                 case "group":
                     nodes(node.getJSONArray("children"),item,depth+1,remaining,"grid".equals(node.optString("layout")));
                     break;
@@ -109,12 +111,62 @@ final class MobileMarkdown {
                     View line=new View(context);line.setBackgroundColor(0xffecdacc);item.addView(line,-1,dp(1));break;
                 case "text": case "heading": case "caption": case "badge": case "alert":
                     if(node.has("title"))item.addView(text(node.getString("title"),16));
-                    TextView body=text(node.getString("text"),type.equals("caption")?13:15);
+                    TextView body=text(node.optString("text",node.optString("message")),type.equals("caption")?13:15);
                     if(type.equals("heading"))body.setTypeface(Typeface.DEFAULT_BOLD);
                     if(type.equals("badge"))body.setTextColor(FIRE);
                     item.addView(body);break;
-                default:throw new JSONException("Unsupported canvas");
+                case "progress":
+                    item.addView(text(node.optString("label")+"  "+node.optString("value")+" / "+node.optString("max","100"),14));
+                    ProgressBar bar=new ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal);
+                    bar.setMax(1000);
+                    bar.setProgress((int)Math.round(1000*Math.max(0,Math.min(1,node.optDouble("value",0)/Math.max(.001,node.optDouble("max",100))))));
+                    item.addView(bar,-1,-2);break;
+                case "table":
+                    JSONArray columns=node.optJSONArray("columns"),rows=node.optJSONArray("rows");
+                    if(columns==null||rows==null||columns.length()>12||rows.length()>120)throw new JSONException("table");
+                    HorizontalScrollView scroll=new HorizontalScrollView(context);
+                    TableLayout table=new TableLayout(context);
+                    for(int r=-1;r<rows.length();r++){
+                        JSONArray values=r<0?columns:rows.optJSONArray(r);
+                        if(values==null)continue;
+                        android.widget.TableRow tr=new android.widget.TableRow(context);
+                        for(int c=0;c<columns.length();c++){
+                            TextView cell=text(values.optString(c),14);
+                            cell.setMaxWidth(dp(220));cell.setPadding(dp(9),dp(7),dp(9),dp(7));
+                            cell.setBackgroundColor(r<0?0xfff5dfcf:r%2==0?0xffffffff:0xfffff9f3);
+                            tr.addView(cell);
+                        }
+                        table.addView(tr);
+                    }
+                    scroll.addView(table);item.addView(scroll,-1,-2);break;
+                case "chart": case "forecast_chart": case "timeline": case "tabs":
+                    if(node.has("title"))item.addView(text(node.optString("title"),16));
+                    JSONArray list=node.optJSONArray(type.equals("timeline")?"items":type.equals("tabs")?"tabs":"points");
+                    if(list==null||list.length()>remaining[0])throw new JSONException("series");
+                    remaining[0]-=list.length();
+                    for(int j=0;j<list.length();j++){
+                        JSONObject point=list.optJSONObject(j);
+                        if(point==null)continue;
+                        StringBuilder summary=new StringBuilder();
+                        for(String key:new String[]{"date","title","label","value","observed","forecast","lower","upper","description"}){
+                            if(!point.has(key)||point.isNull(key))continue;
+                            if(summary.length()>0)summary.append("  ·  ");
+                            if(type.equals("forecast_chart")&&!key.equals("label"))summary.append(key).append(" ");
+                            summary.append(point.optString(key));
+                        }
+                        item.addView(text(summary.toString(),14));
+                        if(type.equals("tabs"))nodes(point.getJSONArray("children"),item,depth+1,remaining,false);
+                    }
+                    break;
+                default:
+                    String fallback=node.optString("label",node.optString("alt",node.optString("title",node.optString("name",""))));
+                    if(!fallback.isEmpty())item.addView(text(fallback,14));
+                    if(node.has("value"))item.addView(text(node.optString("value"),14));
+                    if(node.has("children"))nodes(node.getJSONArray("children"),item,depth+1,remaining,false);
+                    if(item.getChildCount()==0)item.addView(text(MobileLocale.text("Ver en Desktop"),13));
+                    break;
             }
+            }catch(JSONException badItem){item.addView(text(MobileLocale.text("Ver en Desktop"),13));}
             boolean pair=grid && type.equals("metric") && context.getResources().getConfiguration().screenWidthDp>=360
                 && context.getResources().getConfiguration().fontScale<=1.2f;
             if(!pair || row==null){

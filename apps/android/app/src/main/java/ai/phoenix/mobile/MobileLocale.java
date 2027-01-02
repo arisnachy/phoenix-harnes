@@ -9,6 +9,17 @@ final class MobileLocale {
     private static volatile String current = supported(Locale.getDefault().getLanguage());
     private static final Map<String,String[]> STRINGS = new HashMap<>();
     static {
+        STRINGS.put("Copiar conversación completa",new String[]{"Copy entire conversation","复制整个对话"});
+        STRINGS.put("Copiar",new String[]{"Copy","复制"});
+        STRINGS.put("Copiar mensaje completo",new String[]{"Copy full message","复制完整消息"});
+        STRINGS.put("Texto copiado",new String[]{"Copied","已复制"});
+        STRINGS.put("Sin texto para copiar",new String[]{"No text to copy","没有可复制的文本"});
+        STRINGS.put("Ver en Desktop",new String[]{"View on Desktop","在桌面端查看"});
+        STRINGS.put("Preparando conversación…",new String[]{"Preparing conversation…","正在准备对话…"});
+        STRINGS.put("No se pudo copiar todo. Comprueba la conexión y actualiza Desktop.",new String[]{"Copy failed. Check connection and update Desktop.","复制失败。请检查网络并更新桌面端。"});
+        STRINGS.put("No se pudo guardar",new String[]{"Could not save","无法保存"});
+        STRINGS.put("Archivo guardado",new String[]{"File saved","已保存"});
+        STRINGS.put("El texto supera el portapapeles. ¿Guardar completo como archivo?",new String[]{"Text too long for clipboard. Save as a file?","文本过长，是否保存为文件？"});
         STRINGS.put("La página supera el límite de vista previa. Puedes descargar o compartir el HTML.",new String[]{"The page exceeds the preview size limit. You can download or share the HTML.","网页超出预览大小限制。您可以下载或分享 HTML。"});
         STRINGS.put("Vista web privada",new String[]{"Private web preview","私密网页预览"});
         STRINGS.put("Página HTML",new String[]{"HTML page","HTML 页面"});
