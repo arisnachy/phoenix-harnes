@@ -2039,6 +2039,36 @@
       "doc": "docs/subsystems/agent-team.md",
       "symbol": "TeamChatReplyRequest",
       "source": "packages/subagent/agent-team/src/chat-types.ts"
+    },
+    {
+      "doc": "docs/subsystems/web.md",
+      "symbol": "ManufacturerResolution",
+      "source": "packages/web/web/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/web.md",
+      "symbol": "ManufacturerLookupOutcome",
+      "source": "packages/web/web/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/tools.md",
+      "symbol": "LengthUnit",
+      "source": "packages/core/tools/src/numeric-ui-contract.ts"
+    },
+    {
+      "doc": "docs/subsystems/tools.md",
+      "symbol": "NumericDisplayPolicy",
+      "source": "packages/core/tools/src/numeric-ui-contract.ts"
+    },
+    {
+      "doc": "docs/subsystems/tools.md",
+      "symbol": "LengthConversionContract",
+      "source": "packages/core/tools/src/numeric-ui-contract.ts"
+    },
+    {
+      "doc": "docs/subsystems/tools.md",
+      "symbol": "NumericUiOutput",
+      "source": "packages/core/tools/src/numeric-ui-contract.ts"
     }
   ]
 }

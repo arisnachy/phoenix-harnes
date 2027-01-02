@@ -24,7 +24,6 @@ const FIRST_PASS = '<first_pass_quality>\nBefore the first action, lock the deli
 // A question about the best option is a real decision even without "please plan".
 // oxlint-disable-next-line @stylistic/max-len -- Optimization questions require comparing alternatives.
 const DECISION_QUESTION = /\b(?:cu[aá]l(?:es)?|which|what)\b.{0,90}(?:mejor|[oó]ptim\p{L}*|m[aá]s\s+barat\p{L}*|m[aá]s\s+eficient\p{L}*|cheapest|best|optimal|minimum|maximum)/iu
-// oxlint-disable-next-line @stylistic/max-len -- A question about viability is not idle conversation.
 const FEASIBILITY_QUESTION = /\b(?:es\s+posible|se\s+puede|ser[ií]a\s+viable|is\s+it\s+possible|is\s+it\s+feasible|can\s+we)\b/iu
 // oxlint-disable-next-line @stylistic/max-len -- Bilingual action conjugations avoid costly classifier calls.
 const ACTION_ADDITIONAL = /\b(?:resu[eé]lv\p{L}*|resolv\p{L}*|solucion\p{L}*|planific\p{L}*|program\p{L}*|analiz\p{L}*|investig\p{L}*|revis\p{L}*|arregl\p{L}*|corrig\p{L}*|optimiz\p{L}*|compar\p{L}*|comprob\p{L}*|verific\p{L}*|asign\p{L}*|distribu\p{L}*|repart\p{L}*|organiza\p{L}*|calcul\p{L}*|demuestr\p{L}*|demostr\p{L}*|valida\p{L}*|redact\p{L}*|ay[uú]dame)\b/iu
@@ -32,7 +31,6 @@ const ACTION_ADDITIONAL = /\b(?:resu[eé]lv\p{L}*|resolv\p{L}*|solucion\p{L}*|pl
 const DECISION_ADDITIONAL = /\b(?:plans?|planes|planific\p{L}*|asignaci[oó]n|optimizaci[oó]n|planificaci[oó]n|turnos?|opciones?|alternativas?|soluci[oó]n|elegir|escoger|best|cheapest|cohortes?|cupos?|recursos?|itinerarios?|distribuci[oó]n)\b/iu
 // oxlint-disable-next-line @stylistic/max-len -- Efficiency constraints trigger bounded checks.
 const PERFORMANCE = /\b(?:latencia|latency|rendimiento|performance|escalabilidad|scalability|tiempo\s+de\s+ejecuci[oó]n|execution\s+time|sin\s+demoras|sin\s+aumentar\s+(?:el\s+)?tiempo|without\s+extra\s+calls|benchmark\p{L}*)\b/iu
-// oxlint-disable-next-line @stylistic/max-len -- Explicit non-domain problem solving may still merit the universal contract.
 const GENERAL_PROBLEM = /\b(?:problemas?|problems?|casos?|cases?|tareas?|tasks?|resu[eé]lv\p{L}*|solucion\p{L}*)\b/iu
 
 /** Each group is a single local string addition, never another model step. */
@@ -40,6 +38,8 @@ const GENERAL_PROBLEM = /\b(?:problemas?|problems?|casos?|cases?|tareas?|tasks?|
 const INTERACTIVE_FORM = /\b(?:calculadora\p{L}*|calculator\p{L}*|formulario\p{L}*|forms?|quiz(?:zes)?|cuestionario\p{L}*|escala\s+(?:cl[ií]nica|de\s+riesgo|de\s+puntuaci[oó]n)|(?:imc|bmi)\s+calculator)\b/iu
 // oxlint-disable-next-line @stylistic/max-len -- Specific requests for scored instruments in any domain.
 const ASSESSMENT_FORM = /\b(?:mini[ -]?cog|deterioro\s+cognitivo|cognitive\s+(?:impairment|screening)|prueba\s+(?:psicol[oó]gica|m[eé]dica|cognitiva)|evaluaci[oó]n\s+(?:cognitiva|psicol[oó]gica)|assessment|tamizaje|cribado|inventario|cuestionario|escala(?:s)?|likert|psychometric|psicom[eé]tric\p{L}*)\b/iu
+const CONVERTER = /\b(?:conversor(?:a)?|convertidor(?:a)?|converter)\b/iu
+const LENGTH = /\b(?:longitud|length|metros?|meters?|(?:kil[oó]|cent[ií])metros?|(?:kilo|centi)meters?|mm|km|cm|pulgadas?|inches?)\b/iu
 const MAX_CHECK_GROUPS = 3
 const DOMAIN_CHECKS = {
   decisions: 'For feasibility: separate constraints from assumptions; compare alternatives, seek a counterexample and prove the bound or qualify optimality/impossibility claims.',
@@ -49,6 +49,11 @@ const DOMAIN_CHECKS = {
   artifact: 'For deliverables: inspect the actual generated file or live output for correctness, completeness and format.',
   performance: 'For efficiency: avoid redundant calls and test one relevant worst-case input.',
   interactive: 'For calculators: emit native smart_form with input-dependent outputs.expression and live results, never decorative buttons.',
+  lengthConversion: 'For a known length converter (mm/cm/m/km/in), prefer native smart_form version 1, kind calculator. '
+    + 'Use one number/range field with id,label,type,unit (no numeric bounds on the field). '
+    + 'Use props.unitConversion:{version:1,domain:{min:"0",max:"1000",step:"0.5",default:"10"},outputs:['
+    + '{id,label,unit,display:{mode:"exact_decimal"}}]}; omit props.outputs and formulas. For deliberately rounded output only '
+    + 'use display:{mode:"rounded",digits:2,rounding:"half_away_from_zero"}. Native factors and visibility of precision are independent of model code.',
   assessment: 'For tests, scales and assessments: distinguish administration from score entry. Use scale_form with administration steps (prepare/administer/score), item options and exact points, scoring min/max, source, version, population and cautious interpretation; or smart_form for complex expressions. Verify an officially named protocol and authorized language version; never invent clinical validity, cutoffs or licensed test stimuli. Show what is missing instead of pretending a two-question score entry is the entire instrument.',
 } as const
 
@@ -63,7 +68,9 @@ export function firstPassQualityGuidance(userText: string): string {
   if (text.length === 0) return ''
   const decision = DECISION.test(text) || DECISION_ADDITIONAL.test(text)
   const assessment = ASSESSMENT_FORM.test(text)
-  const interactive = INTERACTIVE_FORM.test(text) || assessment
+  const lengthConversion = CONVERTER.test(text) && LENGTH.test(text)
+    && (ACTION.test(text) || ACTION_ADDITIONAL.test(text) || /\binteractiv\w*\b/iu.test(text))
+  const interactive = INTERACTIVE_FORM.test(text) || assessment || lengthConversion
   const actionable = ACTION.test(text) || ACTION_ADDITIONAL.test(text) || interactive
     || (decision && (DECISION_QUESTION.test(text) || FEASIBILITY_QUESTION.test(text)))
   if (!actionable) return ''
@@ -84,7 +91,8 @@ export function firstPassQualityGuidance(userText: string): string {
     ...(quantities ? [DOMAIN_CHECKS.quantities] : []),
   ]
   const execution = [
-    ...(assessment ? [DOMAIN_CHECKS.assessment] : interactive ? [DOMAIN_CHECKS.interactive] : []),
+    ...(assessment ? [DOMAIN_CHECKS.assessment] : lengthConversion ? [DOMAIN_CHECKS.lengthConversion]
+      : interactive ? [DOMAIN_CHECKS.interactive] : []),
     ...(code ? [DOMAIN_CHECKS.code] : []),
     ...(artifact ? [DOMAIN_CHECKS.artifact] : []),
     ...(performance ? [DOMAIN_CHECKS.performance] : []),

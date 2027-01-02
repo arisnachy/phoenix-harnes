@@ -469,6 +469,47 @@ type ObjectJsonSchema = JsonSchemaNode & { type: 'object' }
 
 完整的展示字段文档见 [`packages/core/tools/src/presentation.ts`](../../packages/core/tools/src/presentation.ts)。`bash` schema 与执行器见 [shell.md](shell.zh.md)；通用后台控制见 [jobs.md](jobs.zh.md)。
 
+## 精确数值 SmartForm
+
+可选的长度换算契约使用经过审核的有理数单位因子及规范十进制字符串，而不是作者提供的浮点字面量。显示前校验可达的数值网格；滑块只改变有界整数索引，再转换为精确的物理数值。必要时明确标注近似显示值。传统表单路径保持不变。纯导出子路径不执行脚本、I/O、操作或权限变更。
+
+Canvas 原生回执保管与呈现契约相互独立。只有与实际接受的工具结果及收件事件绑定、且对应当前有效回执的固定 QualityPolicy 提醒才能获得识别；其他插件或用户上下文以及未知系统快照仍使快捷方式无效。取消、撤销、丢弃或消费时清除有界保管状态，不保留 HTML 副本。
+
+```ts type-equiv
+/** Reviewed unit identifiers; factors are exact rational metres. */
+type LengthUnit = 'mm' | 'cm' | 'm' | 'km' | 'in'
+```
+
+```ts type-equiv
+/** Exact terminating decimal, or explicit half-away-from-zero display rounding. */
+type NumericDisplayPolicy = { readonly mode: 'exact_decimal' }
+  | { readonly mode: 'rounded'; readonly digits: number; readonly rounding: 'half_away_from_zero' }
+```
+
+```ts type-equiv
+/** JSON-only length conversion definition. A caller cannot provide an oracle or scale factor. */
+interface LengthConversionContract {
+  readonly kind: 'length_conversion'
+  readonly version: 1
+  readonly inputUnit: LengthUnit
+  readonly outputs: readonly { readonly unit: LengthUnit; readonly display: NumericDisplayPolicy }[]
+  readonly domain?: { readonly min: string; readonly max: string; readonly step: string }
+}
+```
+
+```ts type-equiv
+/** Separate exact mathematics, canonical display decimal and localized visible text. */
+interface NumericUiOutput {
+  readonly unit: LengthUnit
+  readonly exactValue: { readonly numerator: string; readonly denominator: string }
+  readonly canonicalDisplay: string
+  readonly text: string
+  readonly approximate: boolean
+  readonly roundingChanged: boolean
+  readonly precisionDigits: number
+}
+```
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>

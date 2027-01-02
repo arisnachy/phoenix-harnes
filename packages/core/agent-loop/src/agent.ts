@@ -44,7 +44,7 @@ import {
 import type { Scope } from '@phoenix-ai/dsh-scope'
 import { createScope } from '@phoenix-ai/dsh-scope'
 import { offeredRecovery, repeatedSelectedDiscovery, stalledDiscovery } from './discovery-loop.js'
-import type { EpochHeader, RequestContext, Session, SessionId, TurnEndReason, UserMessage } from '@phoenix-ai/dsh-session'
+import type { EpochHeader, RequestContext, Session, SessionEvent, SessionId, TurnEndReason, UserMessage } from '@phoenix-ai/dsh-session'
 import { canonicalHeader, headerEquals } from '@phoenix-ai/dsh-session'
 import { joinContextSections, renderCacheFriendlyPrompt, renderContextSections, renderPrompt } from '@phoenix-ai/dsh-system-prompt'
 import type { PromptAssembly } from '@phoenix-ai/dsh-system-prompt'
@@ -61,7 +61,7 @@ import { executeToolCalls } from './tool-calls.ts'
 import { DEFAULT_AUTO_CONTINUE_MAX_SEGMENTS, DEFAULT_AUTO_CONTINUE_PROVIDERS, DEFAULT_MAX_STEPS_PER_TURN } from './constants.ts'
 import { isExplicitUserStop } from './user-stop.ts'
 import { localImageDirectPrompt, runLocalImageDirect } from './local-image-direct.ts'
-import { parsePublicNavigation, parsePublicReading, PUBLIC_BROWSER_NAVIGATE } from '@phoenix-ai/dsh-tools'
+import { parsePublicNavigation, parsePublicReading, PUBLIC_BROWSER_NAVIGATE, TOOL_RUNTIME_SCHEDULER } from '@phoenix-ai/dsh-tools'
 import { runLocalPublicNavigation, runLocalReadingStep, type KnownPublicNavigation } from './local-web-navigation.ts'
 import { candidateRecognizesEcg,ecgImageRoute,ECG_IMAGE_TOOL } from './local-ecg-routing.ts'
 import type { ContentBlock, StreamChunk } from '@phoenix-ai/dsh-llm'
@@ -290,6 +290,7 @@ type PreparedStep =
   | {
     kind: 'enter'
     messages: UserMessage[]
+    qualityClaims?: ReadonlySet<UserMessage>
     assembly: PromptAssembly
     fastConversation: boolean
     stepPreparationMs: number
@@ -697,12 +698,32 @@ export class ReactLoopAgent implements Agent {
     }
   }
 
+  private readonly pendingNativeQuality = new WeakSet<UserMessage>()
+
+  private acceptToolContext(message: UserMessage, witness?: (accepted: SessionEvent<'agent/inbox/spliced'>) => boolean): void {
+    if (witness === undefined) {
+      this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [message])
+      return
+    }
+    const accepted = this.inbox.appendAcceptedToolContext(message)
+    const inserted = accepted?.data.inserted[0]
+    if (accepted !== undefined && inserted !== undefined) {
+      try {
+        if (witness(accepted)) this.pendingNativeQuality.add(inserted)
+      } catch { /* Optional provenance must not change committed context semantics. */ }
+    }
+  }
   private async preStep(target: InboxTarget, position: { turn: number; step: number }): Promise<PreparedStep> {
     /* v8 ignore next -- private callers establish the running phase before proposing a step */
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": pre-step outside running phase`)
     const signal = this.phase.abort.signal
     const preStepStartedAt = Date.now()
     const claimed = this.inbox.claim(target, position.turn)
+    // Capture private once-claimed identities before the generic waterfall.
+    let qualityClaims: Set<UserMessage> | undefined
+    for (const message of claimed) {
+      if (this.pendingNativeQuality.delete(message)) (qualityClaims ??= new Set()).add(message)
+    }
     const resumeInterruptedWork = this.resumeInterruptedWorkAfterSteer
       && claimed.some(message => message.source.kind === 'user')
     if (resumeInterruptedWork) this.resumeInterruptedWorkAfterSteer = false
@@ -784,6 +805,7 @@ export class ReactLoopAgent implements Agent {
     return {
       ...decision,
       messages: decision.messages,
+      ...(qualityClaims === undefined ? {} : { qualityClaims }),
       assembly,
       fastConversation,
       stepPreparationMs: Date.now() - preStepStartedAt,
@@ -921,7 +943,10 @@ export class ReactLoopAgent implements Agent {
         phase.step = step
         try {
           for (const message of decision.messages) {
-            this.session.append('user/message', message, this.runtimeContext.surfaceIntent(message))
+            const accepted = this.session.append('user/message', message, this.runtimeContext.surfaceIntent(message))
+            if (decision.qualityClaims?.has(message) && decision.messages.indexOf(message) === decision.messages.lastIndexOf(message)) {
+              this.loopCtx.tools[TOOL_RUNTIME_SCHEDULER].commitQuality(this, message, accepted, turn, step, signal)
+            }
           }
           const outputLimitContinuation = decision.messages.some(message =>
             message.source.kind === 'plugin' && message.source.plugin === OUTPUT_LIMIT_CONTINUATION_SOURCE)
@@ -1151,7 +1176,7 @@ export class ReactLoopAgent implements Agent {
           try {
             const { concluded } = await executeToolCalls(
               this.loopCtx, turn, step, [call], signal,
-              context => this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context]),
+              (context, witness) => { this.acceptToolContext(context, witness) },
               localOfferedTools(request), language,
             )
             signal.throwIfAborted()
@@ -1178,7 +1203,7 @@ export class ReactLoopAgent implements Agent {
         this.toolBoundaryActive=true
         try{
           const { concluded }=await executeToolCalls(this.loopCtx,turn,step,[call],signal,
-            context=>this.inbox.splice('next-step',this.inbox.nextStep.length,0,[context]),new Set([ECG_IMAGE_TOOL]),language)
+            (context,witness)=>{ this.acceptToolContext(context,witness) },new Set([ECG_IMAGE_TOOL]),language)
           signal.throwIfAborted()
           return concluded?{ kind:'completed' }:null
         }finally{this.toolBoundaryActive=false}
@@ -1454,7 +1479,7 @@ export class ReactLoopAgent implements Agent {
       try {
         ;({ concluded } = await executeToolCalls(
           this.loopCtx, turn, step, toolCalls, signal,
-          context => this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context]),
+          (context, witness) => { this.acceptToolContext(context, witness) },
           localOfferedTools(request),
           localLatency ? language : undefined,
         ))

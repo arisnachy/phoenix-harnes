@@ -24,7 +24,7 @@ import {
 } from '@phoenix-ai/dsh-tool-web'
 import type { ContentBlock } from '@phoenix-ai/dsh-llm'
 import type { ToolResult } from '@phoenix-ai/dsh-tools'
-import { parseSearchArgs } from '../src/search.ts'
+import { parseSearchArgs, technicalZeroSearchGuidance } from '../src/search.ts'
 
 const testToolSignal = new AbortController().signal
 
@@ -54,6 +54,24 @@ async function mountTools(opts: {
 }
 
 describe('search formatting', () => {
+  it('recommends only scope-visible research for zero exact technical discovery, never guesses a URL', () => {
+    const technical = ['Intel Xeon W-2145 specifications memory ECC']
+    expect(technicalZeroSearchGuidance(technical, [], false)).toBeUndefined()
+    expect(technicalZeroSearchGuidance(['weather today'], [], true)).toBeUndefined()
+    expect(technicalZeroSearchGuidance(technical, [], true)).toContain('Do not guess a product URL')
+    expect(technicalZeroSearchGuidance(['Intel Xeon W-2145 specifications site:intel.com'], [], true)).toBeUndefined()
+    expect(technicalZeroSearchGuidance([...technical, 'Intel Xeon W-2145 manual filetype:pdf'], [], true)).toBeUndefined()
+    expect(technicalZeroSearchGuidance(technical, [{ url: 'https://example.test/spec', title: 'Intel Xeon W-2145 specifications' }], true)).toBeUndefined()
+  })
+  it('does not announce a scoped research route from an unscoped search call', async () => {
+    const { call, fiber } = await mountTools({ webConfig: { searchProvider: 'stub-search' },
+      search: searchProvider({ sources: [], truncated: false }) })
+    try {
+      const result = await call('web_search', { queries: ['Intel Xeon W-2145 specifications'] })
+      expect(JSON.stringify(result)).not.toContain('Use the scoped research_investigate standard route')
+    } finally { await fiber.dispose() }
+  })
+
   it('renders content, sources with titles/hostnames, snippets, and a citation reminder', () => {
     const out = formatSearchOutput({
       content: 'an answer', truncated: false,

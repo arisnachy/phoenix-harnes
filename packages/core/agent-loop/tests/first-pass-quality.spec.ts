@@ -33,6 +33,18 @@ describe('first-pass quality without extra model turns', () => {
     expect(firstPassQualityGuidance('Hola')).toBe('')
   })
 
+  it('offers the exact length-conversion native contract only for an explicit converter UI', () => {
+    for (const request of ['Crea un conversor interactivo de longitud', 'Build a length converter with a slider']) {
+      const guidance = firstPassQualityGuidance(request)
+      expect(guidance).toContain('props.unitConversion')
+      expect(guidance).toContain('exact_decimal')
+      expect(guidance).toContain('half_away_from_zero')
+      expect(guidance).not.toContain('input-dependent outputs.expression')
+    }
+    expect(firstPassQualityGuidance('¿Cuántos kilómetros son 125 metros?')).not.toContain('props.unitConversion')
+    expect(firstPassQualityGuidance('What is a length converter?')).not.toContain('props.unitConversion')
+    expect(firstPassQualityGuidance('Crea una calculadora de IMC.')).not.toContain('props.unitConversion')
+  })
   it('keeps greetings and short ordinary text tool-free', () => {
     expect(firstPassQualityGuidance('Hola, ¿cómo estás?')).toBe('')
     expect(firstPassQualityGuidance('Write a short poem about the moon.')).toBe('')

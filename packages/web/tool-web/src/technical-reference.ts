@@ -1,7 +1,9 @@
 /** Bounded primary-publisher discovery, not manufacturer or document verification. */
 import type { Context } from '@phoenix-ai/cordis'
+import { parseNaturalTechnicalDocument } from '@phoenix-ai/dsh-tools'
 import { awaitSearchWork, filterSearchConstraints, gatherSearchQueries, hasExplicitSearchOperators,
   preciseSearchAnchors, selectSearchLeads, technicalReferenceIntent, candidateUrl, type WebSearchSource, type WebFetchResult,
+  type ManufacturerLookupOutcome,
 } from '@phoenix-ai/dsh-web'
 import { isBlockedResearchBody, normalizeResearchText, readableResearchExcerpt } from './research-relevance.ts'
 
@@ -12,9 +14,16 @@ interface TechnicalIntent {
   readonly topic: string
 }
 
+/** Exact candidate identity carried from one scoped discovery lead to the original-source reader. */
+export interface TechnicalReadIdentity {
+  readonly model: string
+  readonly family?: string
+}
+
 interface TechnicalLead {
   readonly source: WebSearchSource
   readonly discoveryOnly: boolean
+  readonly identity?: TechnicalReadIdentity
   readonly detail?: string
 }
 
@@ -231,6 +240,69 @@ function scopedHost(source: WebSearchSource, host: string): boolean {
   } catch { return false }
 }
 
+/**
+ * Literal term in the bounded human-facing title/snippet, never the URL slug.
+ * @param source - One actual discovery result.
+ * @param term - Full model or preserved product-family label.
+ * @returns Whether a full term occurs with separate identifier boundaries.
+ */
+function literalTechnicalMetadata(source: WebSearchSource, term: string): boolean {
+  return [source.title === undefined ? undefined : boundedTechnicalSlice(source.title, 0, 500),
+    source.snippet === undefined ? undefined : boundedTechnicalSlice(source.snippet, 0, 1500)]
+    .some(value => value !== undefined && literalTechnicalTerm(value, term))
+}
+
+/**
+ * Preserve real whitespace boundaries when slicing technical evidence. A cut
+ * through a token loses that entire partial token, not just the unseen suffix.
+ * Access to the adjacent original UTF-16 units is constant; scanning is bounded
+ * to the requested slice, never the full metadata/attachment beyond the cap.
+ * @param text - Full already-received source string.
+ * @param start - Bounded start offset.
+ * @param maxChars - Maximum raw excerpt size.
+ * @returns A bounded literal slice without partial tokens at artificial edges.
+ */
+export function boundedTechnicalSlice(text: string, start: number, maxChars: number): string {
+  if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(maxChars)
+    || maxChars <= 0 || maxChars > 48_000 || start >= text.length) return ''
+  const end = Math.min(text.length, start + maxChars)
+  const segment = text.slice(start, end)
+  let left = 0
+  let right = segment.length
+  const space = (character: string): boolean => /\s/u.test(character)
+  if (start > 0 && !space(text.charAt(start - 1)) && !space(text.charAt(start))) {
+    left = segment.search(/\s/u)
+    if (left < 0) return ''
+  }
+  if (end < text.length && !space(text.charAt(end - 1)) && !space(text.charAt(end))) {
+    while (right > left && !space(segment.charAt(right - 1))) right--
+  }
+  return segment.slice(left, right)
+}
+
+function literalTechnicalTerm(text: string, term: string): boolean {
+  const normalize = (value: string): string => value.normalize('NFKC').replace(/\s+/gu, ' ').trim().toLowerCase()
+  const needle = normalize(term)
+  if (needle.length < 2 || needle.length > 80) return false
+  const escaped = needle.replace(/[.*+?$^{}()|[\]\\]/gu, '\\$&')
+  // Dot/slash adjoining an identifier component extends the identifier; a
+  // sentence-ending dot followed by whitespace does not. Check both sides.
+  const before = '(?<![\\p{L}\\p{N}_-])(?<![\\p{L}\\p{N}][./])'
+  const after = '(?![\\p{L}\\p{N}_-]|[./][\\p{L}\\p{N}])'
+  const pattern = new RegExp(before + escaped + after, 'u')
+  return pattern.test(normalize(text))
+}
+
+/** Require the actual readable source excerpt to carry both exact identity terms.
+ * @param content - Already governed visible text, never URL/title metadata.
+ * @param identity - Exact model and optional narrowed family from discovery.
+ * @returns Whether both required literal terms occur with full boundaries.
+ */
+export function hasTechnicalReadIdentity(content: string, identity: TechnicalReadIdentity): boolean {
+  return literalTechnicalTerm(content, identity.model)
+    && (identity.family === undefined || literalTechnicalTerm(content, identity.family))
+}
+
 function pdfCandidate(source: WebSearchSource): boolean {
   try { return /\.pdf$/iu.test(decodeURIComponent(new URL(source.url).pathname)) }
   catch { return true }
@@ -245,7 +317,11 @@ function pdfCandidate(source: WebSearchSource): boolean {
  */
 export async function discoverTechnicalReference(ctx: Pick<Context, 'web'>, question: string,
   signal: AbortSignal): Promise<TechnicalReferenceDiscovery | undefined> {
-  const intent = technicalIntent(question)
+  const legacy = technicalIntent(question)
+  const natural = parseNaturalTechnicalDocument(question)
+  const intent: TechnicalIntent | undefined = legacy ?? (natural === undefined ? undefined : {
+    manufacturer: natural.namedSubject, model: natural.model, topic: 'technical specifications',
+  })
   if (intent === undefined) return undefined
   signal.throwIfAborted()
   const end = performance.now() + 6_000
@@ -262,33 +338,57 @@ export async function discoverTechnicalReference(ctx: Pick<Context, 'web'>, ques
   }
   // Official structured provider; never retry a crawler robots denial.
   const lookupMs = Math.min(3000, remaining())
-  let identity
+  let manufacturer = intent.manufacturer
+  let productFamily: string | undefined
+  let outcome: ManufacturerLookupOutcome = { kind: 'unavailable' }
   try {
-    const local = AbortSignal.any([signal, AbortSignal.timeout(lookupMs)])
-    identity = lookupMs > 0 ? await awaitSearchWork(local,
-      () => ctx.web.lookupManufacturer({ manufacturer: intent.manufacturer, collectionBudgetMs: lookupMs }, local)) : undefined
+    if (lookupMs > 0) {
+      const local = AbortSignal.any([signal, AbortSignal.timeout(lookupMs)])
+      const request = { manufacturer, collectionBudgetMs: lookupMs }
+      const allowShorter = natural !== undefined && natural.namedSubject === manufacturer
+      if (typeof ctx.web.resolveManufacturer === 'function') {
+        const resolution = await awaitSearchWork(local, () => ctx.web.resolveManufacturer(request, allowShorter, local))
+        if (resolution.queriedName === manufacturer) outcome = resolution.outcome
+        else {
+          const parts = manufacturer.split(/\s+/u)
+          const prefix = parts.slice(0, -1).join(' ')
+          if (allowShorter && resolution.queriedName === prefix && parts.length >= 2) {
+            manufacturer = prefix
+            productFamily = parts.at(-1)
+            outcome = resolution.outcome
+          }
+        }
+      } else {
+        // Legacy/injected service: one exact lookup only. No negative can
+        // authorize a shorter name without runtime provider pinning.
+        const result = await awaitSearchWork(local, () => ctx.web.lookupManufacturer(request, local))
+        if (result !== undefined) outcome = { kind: 'match', result }
+      }
+    }
   } catch { signal.throwIfAborted() }
   signal.throwIfAborted()
+  const identity = outcome.kind === 'match' ? outcome.result : undefined
   const candidate = identity !== undefined && /^Q[1-9]\d{0,15}$/u.test(identity.entityId)
     && identity.source === 'https://www.wikidata.org/wiki/' + identity.entityId ? candidateUrl(identity.website) : undefined
   if (candidate === undefined) return result('Manufacturer organization or website is ambiguous or unavailable; no domain inferred.')
   const home = await fetch(candidate.href)
   signal.throwIfAborted()
-  if (home === undefined || !publisherCorroborates(home, candidate, intent.manufacturer))
+  if (home === undefined || !publisherCorroborates(home, candidate, manufacturer))
     return result('Manufacturer website identity could not be corroborated in public page content; no scoped search attempted.')
 
   // A public catalog may live on a sibling brand host. Scope only after a
   // corroborated literal link and one separately corroborated HTTPS landing.
   let host = candidate.hostname
-  const published = publishedCatalog(home, candidate, intent.manufacturer)
+  const published = publishedCatalog(home, candidate, manufacturer)
   const catalogBudget = Math.min(1200, remaining() - 1500)
   if (published !== undefined && catalogBudget > 0) {
     const landing = await fetch(published.href, catalogBudget)
     signal.throwIfAborted()
-    if (landing !== undefined && publisherCorroborates(landing, published, intent.manufacturer, true)) host = published.hostname
+    if (landing !== undefined && publisherCorroborates(landing, published, manufacturer, true)) host = published.hostname
   }
-  const exactQuery = '"' + intent.model + '" ' + intent.topic + ' site:' + host
-  const familyQuery = intent.family === undefined ? undefined : '"' + intent.family + '" ' + intent.topic + ' site:' + host
+  const familyQualifier = productFamily === undefined ? '' : '"' + productFamily + '" '
+  const exactQuery = '"' + intent.model + '" ' + familyQualifier + intent.topic + ' site:' + host
+  const familyQuery = intent.family === undefined ? undefined : '"' + intent.family + '" ' + familyQualifier + intent.topic + ' site:' + host
   const queries = [exactQuery, ...(familyQuery === undefined ? [] : [familyQuery])]
   const budget = Math.min(2000, remaining())
   if (budget <= 0) return result('Manufacturer website identity corroborated by matching public content; no time left for scoped discovery.')
@@ -302,13 +402,17 @@ export async function discoverTechnicalReference(ctx: Pick<Context, 'web'>, ques
       const sources = filterSearchConstraints(sourcedQuery, entry.value.sources.slice(0, 2))
         .filter(source => scopedHost(source, host))
       for (const source of selectSearchLeads(sourcedQuery, sources)) {
-        const exact = selectSearchLeads(question, [source]).length > 0
-        if (!exact && sourcedQuery !== familyQuery) continue
+        const familyMatches = productFamily === undefined || literalTechnicalMetadata(source, productFamily)
+        const exact = literalTechnicalMetadata(source, intent.model) && familyMatches
+        // Sibling/family metadata may remain discovery-only, never exact.
+        if (!exact && sourcedQuery !== familyQuery
+          && !(productFamily !== undefined && familyMatches)) continue
         const existing = leads.get(source.url)
         if (existing !== undefined && !existing.discoveryOnly) continue
         const pdf = pdfCandidate(source)
         leads.set(source.url, { source, discoveryOnly: !exact || pdf,
-          ...(exact && !pdf ? {} : { detail: exact
+          ...(exact && !pdf ? { identity: { model: intent.model,
+            ...(productFamily === undefined ? {} : { family: productFamily }) } } : { detail: exact
             ? 'Exact model metadata lead only; PDF document not read through this route.'
             : 'Family-level lead only; requested full variant and suffix not verified; do not cite its specifications.' }) })
       }

@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import type { Context } from '@phoenix-ai/cordis'
 import { organizationId, websiteClaim, type ManufacturerLookupRequest, type WebFetchResult, type WebSearchRequest, type WebSearchResult } from '@phoenix-ai/dsh-web'
 import { investigateResearch } from '../src/research-investigate.ts'
+import { boundedTechnicalSlice, discoverTechnicalReference, hasTechnicalReadIdentity } from '../src/technical-reference.ts'
 import { executeResearch, planResearch } from '../src/research.ts'
 
 const question = 'Acme Devices ZX900012-XN datasheet'
@@ -301,4 +302,128 @@ void test('CSS-hidden catalog anchors cannot broaden the already corroborated pu
   const report = await investigateResearch(f.ctx, { question }, new AbortController().signal, planResearch, executeResearch)
   assert.equal(f.fetches.includes(f.catalog), false)
   assert.equal(report.readRelevantCount, 0)
+})
+
+void test('only proven no_exact can attempt one literal prefix; product family and full model survive', async () => {
+  const request = 'Busca la ficha técnica oficial del procesador Acme Devices W-2145. No uses archivos personales.'
+  for (const kind of ['no_exact', 'ambiguous', 'malformed', 'incomplete', 'cooldown', 'unavailable'] as const) {
+    const names: string[] = []
+    const queries: string[] = []
+    const web = {
+      async resolveManufacturer(input: ManufacturerLookupRequest, allowShorter: boolean) {
+        names.push(input.manufacturer)
+        assert.equal(allowShorter, true)
+        if (kind !== 'no_exact') return { queriedName: input.manufacturer, outcome: { kind } }
+        names.push('Acme')
+        return { queriedName: 'Acme', outcome: {
+          kind: 'match', result: { entityId: 'Q12345', website: official, source: 'https://www.wikidata.org/wiki/Q12345' },
+        } }
+      },
+      async fetch({ url }: { url: string }) {
+        assert.equal(url, official)
+        return result(url, '<html><head><title>Acme Company</title></head><body>Acme product documentation.</body></html>', 'html')
+      },
+      async search(req: WebSearchRequest) {
+        queries.push(req.query)
+        return { sources: [], truncated: false }
+      },
+    }
+    const output = await discoverTechnicalReference({ web } as unknown as Pick<Context, 'web'>, request, new AbortController().signal)
+    assert.ok(output)
+    assert.deepEqual(names, kind === 'no_exact' ? ['Acme Devices', 'Acme'] : ['Acme Devices'])
+    if (kind === 'no_exact') {
+      assert.equal(queries.length, 1)
+      assert.match(queries[0] ?? '', /"W-2145" "Devices".*site:acme.example/)
+    } else assert.equal(queries.length, 0)
+  }
+})
+
+void test('narrowed publisher leads require full literal model AND preserved product family metadata', async () => {
+  const request = 'Find the official datasheet for Acme Devices W-2145.'
+  for (const item of [
+    { title: 'Acme Devices family', exact: false },
+    { title: 'Acme Devices W-2146 datasheet', exact: false },
+    { title: 'Acme Devices W-2145-X datasheet', exact: false },
+    { title: 'Acme Devices W-2145.2 datasheet', exact: false },
+    { title: 'Acme Devices W-2145/2 datasheet', exact: false },
+    { title: 'Acme Devices rev.W-2145 datasheet', exact: false },
+    { title: 'Acme Devices rev/W-2145 datasheet', exact: false },
+    { title: 'Acme Devices W-2145. Technical specifications', exact: true },
+    { title: 'Acme W-2145 datasheet', exact: false },
+    { title: 'Acme Devices W-2145 technical specifications', exact: true },
+    { title: 'Acme Devices ' + 'x'.repeat(480) + ' W-2145-X', exact: false },
+    { title: 'Acme Devices ' + 'x'.repeat(480) + ' W-2145.2', exact: false },
+    { title: 'Acme Devices ' + 'x'.repeat(480) + ' W-2145 ', exact: true },
+    { title: 'Acme Devices', snippet: 'Acme Devices ' + 'x'.repeat(1480) + ' W-2145/2', exact: false },
+    { title: 'Acme Devices', snippet: 'Acme Devices ' + 'x'.repeat(1480) + ' W-2145 ', exact: true },
+  ]) {
+    const target = 'https://acme.example/W-2145.html'
+    const web = {
+      async resolveManufacturer() {
+        return { queriedName: 'Acme', outcome: {
+          kind: 'match', result: { entityId: 'Q12345', website: official, source: 'https://www.wikidata.org/wiki/Q12345' },
+        } }
+      },
+      async fetch({ url }: { url: string }) {
+        return result(url, '<html><head><title>Acme Company</title></head><body>Acme documentation.</body></html>', 'html')
+      },
+      async search() { return { sources: [{ url: target, title: item.title,
+        ...('snippet' in item ? { snippet: item.snippet } : {}) }], truncated: false } },
+    }
+    const output = await discoverTechnicalReference({ web } as unknown as Pick<Context, 'web'>, request, new AbortController().signal)
+    assert.ok(output)
+    assert.equal(output.leads.some(lead => !lead.discoveryOnly), item.exact, item.title)
+  }
+})
+
+void test('technical read requires literal model and narrowed family in visible body, not URL or metadata', async () => {
+  const question = 'Acme Devices W-2145 technical specifications'
+  const target = 'https://acme.example/W-2145.html'
+  for (const item of [
+    { body: 'Acme Devices family technical specifications. ', exact: false },
+    { body: 'Acme Devices W-2145-X technical specifications. ', exact: false },
+    { body: 'Acme Devices W-2145.2 technical specifications. ', exact: false },
+    { body: 'Acme Devices W-2145/2 technical specifications. ', exact: false },
+    { body: 'Acme Devices rev.W-2145 technical specifications. ', exact: false },
+    { body: 'Acme Devices rev/W-2145 technical specifications. ', exact: false },
+    { body: 'Acme Devices W-2145. Technical specifications. ', exact: true },
+    { body: 'Acme Devices W-2146 technical specifications. ', exact: false },
+    { body: 'Acme W-2145 technical specifications. ', exact: false },
+    { body: 'Acme Devices W-2145 technical specifications. ', exact: true },
+    { body: 'Acme Devices ' + 'x'.repeat(1430) + ' W-2145-X technical specifications. ', exact: false },
+    { body: 'x'.repeat(696) + 'rev/W-2145 Acme Devices technical specifications. ', exact: false },
+    { body: 'Acme Devices ' + 'x'.repeat(47970) + ' W-2145.2 technical specifications. ', exact: false },
+  ]) {
+    const web = {
+      async resolveManufacturer() { return { queriedName: 'Acme', outcome: {
+        kind: 'match', result: { entityId: 'Q12345', website: official, source: 'https://www.wikidata.org/wiki/Q12345' },
+      } } },
+      async fetch({ url }: { url: string }) {
+        if (url === official)
+          return result(url, '<html><head><title>Acme Company</title></head><body>Acme documentation.</body></html>', 'html')
+        return result(url, '<html><head><title>Acme Devices W-2145</title></head><body><p>'
+          + (item.body.length > 100 ? item.body : item.body.repeat(8)) + '</p></body></html>', 'html')
+      },
+      async search(req: WebSearchRequest) {
+        return { sources: req.query.includes('site:acme.example')
+          ? [{ url: target, title: 'Acme Devices W-2145 technical specifications' }] : [], truncated: false }
+      },
+    }
+    const report = await investigateResearch({ web } as unknown as Pick<Context, 'web'>, { question },
+      new AbortController().signal, planResearch, executeResearch)
+    assert.equal(report.readRelevantCount > 0, item.exact, item.body)
+  }
+})
+
+void test('technical slices never certify a clipped identifier on an artificial edge', () => {
+  const identity = { model: 'W-2145', family: 'Devices' }
+  const prefix = 'Devices ' + 'x'.repeat(1435) + ' '
+  const text = prefix + 'W-2145-X technical specifications'
+  const clipEnd = prefix.length + 'W-2145'.length
+  assert.equal(hasTechnicalReadIdentity(boundedTechnicalSlice(text, 0, clipEnd), identity), false)
+  const start = 'x'.repeat(696) + 'rev/'
+  assert.equal(hasTechnicalReadIdentity(boundedTechnicalSlice(start + 'W-2145 Devices specifications', start.length, 1450), identity), false)
+  const short = 'Devices ' + 'x'.repeat(265) + ' W-2145.2'
+  assert.equal(hasTechnicalReadIdentity(boundedTechnicalSlice(short, 0, 280), identity), false)
+  assert.equal(hasTechnicalReadIdentity(boundedTechnicalSlice('Devices W-2145. Technical specifications', 0, 24), identity), true)
 })

@@ -5,7 +5,7 @@
  */
 
 import type { MessageId } from '@phoenix-ai/dsh-llm'
-import type { Session, SessionEventMap, UserMessage } from '@phoenix-ai/dsh-session'
+import type { Session, SessionEvent, SessionEventMap, UserMessage } from '@phoenix-ai/dsh-session'
 import type { InboxTarget } from './types.ts'
 
 /** Mutable state privately owned by an {@link Inbox}. */
@@ -145,6 +145,19 @@ export class Inbox {
     return this.mutate(target, start, deleteCount, inserted, true)
   }
 
+  /**
+   * Append one scheduler result context and return its exact accepted frozen
+   * Inbox copy, not a later ID search or caller-provided message.
+   * @param message - original current result context.
+   * @returns accepted insertion, if it remains in the Inbox after notifications.
+   * @internal
+   */
+  appendAcceptedToolContext(message: UserMessage): SessionEvent<'agent/inbox/spliced'> | undefined {
+    let accepted: SessionEvent<'agent/inbox/spliced'> | undefined
+    this.mutate('next-step', this.nextStep.length, 0, [message], true, (event) => { accepted = event })
+    const inserted = accepted?.data.inserted[0]
+    return inserted !== undefined && this.nextStep.includes(inserted) ? accepted : undefined
+  }
   /** Locate one pending identity across both owned lists. */
   private locate(messageId: MessageId): { target: InboxTarget; index: number } | undefined {
     for (const target of ['next-turn', 'next-step'] as const) {
@@ -161,6 +174,7 @@ export class Inbox {
     deleteCount: number,
     inserted: UserMessage[],
     discardRemoved: boolean,
+    onAccepted?: (event: SessionEvent<'agent/inbox/spliced'>) => void,
   ): UserMessage[] {
     const inbox = this.state[target]
     const truncatedStart = Math.trunc(start)
@@ -185,6 +199,7 @@ export class Inbox {
     this.validate(splice)
     const event = this.session.append('agent/inbox/spliced', splice)
     const removed = inbox.splice(actualStart, actualDeleteCount, ...event.data.inserted)
+    onAccepted?.(event)
     if (discardRemoved) {
       for (const message of removed) this.notifications.discarded(message)
     }

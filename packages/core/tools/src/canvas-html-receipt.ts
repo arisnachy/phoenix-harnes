@@ -45,6 +45,8 @@ export interface CanvasReceiptSnapshot {
   readonly destinationSeq: number
   readonly receiptId?: string
   readonly proof?: CanvasNativeWriteProof
+  /** Exact private committed fixed-quality event, not source metadata or a serialized token. */
+  readonly verifiedMutationEvent?: unknown
   readonly events: readonly unknown[]
   readonly visibleSeqs: readonly number[]
 }
@@ -101,7 +103,8 @@ function candidate(snapshot: CanvasReceiptSnapshot, callId: string, artifactId: 
   if (!first || !seq(first.seq) || first.seq < snapshot.firstLiveSeq || first.seq >= p.sourceCallSeq
     || !canvasEventBudget([{ events: current, turn: snapshot.turn }])
     || record(first.data)?.turn !== snapshot.turn || latest?.seq !== snapshot.destinationSeq || latest.type !== 'tool/call'
-    || current.some(event => event?.type === 'turn/end' || (event?.type === 'user/message' && seq(event.seq) && event.seq > p.sourceCallSeq))) return fail()
+    || current.some(event => event?.type === 'turn/end' || (event?.type === 'user/message' && seq(event.seq) && event.seq > p.sourceCallSeq
+      && event !== snapshot.verifiedMutationEvent))) return fail()
   const calls = events.filter(event => event?.type === 'tool/call' && record(event.data)?.callId === callId)
   const destinations = events.filter(event => event?.type === 'tool/call' && record(event.data)?.callId === snapshot.destinationCallId)
   const source = calls[0], target = destinations[0], sourceData = record(source?.data), targetData = record(target?.data)

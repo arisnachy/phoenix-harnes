@@ -17,7 +17,7 @@ import type { VisibleLanguage } from './visible-language.ts'
 import type { Context } from '@phoenix-ai/cordis'
 import { assertNever, createToolResultMessage, type ToolCallBlock } from '@phoenix-ai/dsh-llm'
 import { createUserMessage } from '@phoenix-ai/dsh-llm/message'
-import type { Session, UserMessage } from '@phoenix-ai/dsh-session'
+import type { Session, SessionEvent, UserMessage } from '@phoenix-ai/dsh-session'
 import { TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH, TOOL_RUNTIME_SCHEDULER, type ToolExecutionInput, type ToolExecutionMode, type ToolExecutionResult, type ToolRunContext } from '@phoenix-ai/dsh-tools'
 
 /** One tool call after argument parsing, ready to schedule. */
@@ -40,6 +40,8 @@ type Slot = {
 }
 
 /** One scheduler group outcome, including a drained cancellation. */
+type QualityInboxWitness = ReturnType<import('@phoenix-ai/dsh-tools').ToolRuntimeScheduler['qualityInbox']>
+
 interface GroupOutcome {
   consumed: number
   aborted: boolean
@@ -233,7 +235,7 @@ export async function executeToolCalls(
   step: number,
   toolCalls: ToolCallBlock[],
   signal: AbortSignal,
-  acceptContext: (context: UserMessage) => void,
+  acceptContext: (context: UserMessage, witness?: QualityInboxWitness) => void,
   offeredTools?: ReadonlySet<string>,
   language?: VisibleLanguage,
 ): Promise<{ concluded: boolean }> {
@@ -300,7 +302,7 @@ async function runGroup(
   group: PlannedCall[],
   mode: ToolExecutionMode['kind'],
   signal: AbortSignal,
-  acceptContext: (context: UserMessage) => void,
+  acceptContext: (context: UserMessage, witness?: QualityInboxWitness) => void,
   previouslyConcluded: boolean,
   language?: VisibleLanguage,
 ): Promise<GroupOutcome> {
@@ -343,9 +345,14 @@ async function runGroup(
           ? await ctx.tools[TOOL_RUNTIME_SCHEDULER].finalize(slot.exec, slot.result)
           : ctx.tools[TOOL_RUNTIME_SCHEDULER].finish(slot.exec, slot.result)
       }
-      appendToolResult(session, turn, step, call.block, result, callSeq)
+      const settled = appendToolResult(session, turn, step, call.block, result, callSeq)
       recordToolOutcome(session, call.block, result)
-      for (const context of result.additionalContexts ?? []) acceptContext(context)
+      for (const context of result.additionalContexts ?? []) {
+        const witness = !slot.synthetic && call.block.name === 'write'
+          ? ctx.tools[TOOL_RUNTIME_SCHEDULER].qualityInbox(slot.exec, result, settled, context)
+          : undefined
+        acceptContext(context, witness)
+      }
       concluded ||= result.concludesTurn === true
       if (!concluded && !result.isError && repeatedUnchangedRead(session, call.block)) {
         acceptContext(createUserMessage({
@@ -520,13 +527,13 @@ function appendToolResult(
   block: ToolCallBlock,
   result: ToolExecutionResult,
   callSeq: number,
-): void {
+): SessionEvent<'tool/result'> {
   const message = createToolResultMessage({
     callId: block.id,
     content: result.content,
     isError: result.isError,
   })
-  session.append('tool/result', {
+  return session.append('tool/result', {
     turn, step,
     message,
     ...result.error?.info ? { error: result.error.info } : {},

@@ -123,3 +123,43 @@ void test('a denial installs cooldown before releasing the API lock to queued wo
   assert.equal(await queued, undefined)
   assert.equal(calls, 1)
 })
+
+void test('only complete valid no-exact results permit a caller to consider a shorter literal name', async () => {
+  const cases = [
+    { body: { search: [], success: 1 }, expected: 'no_exact' },
+    { body: { search: [], success: 1, 'search-continue': 8 }, expected: 'incomplete' },
+    { body: { search: Array.from({ length: 8 }, () => row), success: 1 }, expected: 'incomplete' },
+    { body: { search: [{ ...row, match: {} }], success: 1 }, expected: 'malformed' },
+    { body: { search: [{ ...row, label: 'Other Company', match: { ...row.match, text: 'Wrong Company' } }], success: 1 },
+      expected: 'malformed' },
+    { body: { search: [{ ...row, label: 'Other Company', match: { ...row.match, type: 'alias', text: 'Wrong Company' },
+      aliases: ['Unrelated Company'] }], success: 1 }, expected: 'malformed' },
+    { body: { search: [{ ...row, label: 'Other Company', match: { ...row.match, text: 'Other Company' } },
+      { ...row, label: 'Other Company', match: { ...row.match, text: 'Other Company' } }], success: 1 }, expected: 'malformed' },
+    { body: { search: [row, { ...row, id: 'Q12346' }], success: 1 }, expected: 'ambiguous' },
+    { body: { search: [{ ...row, description: 'product family' }], success: 1 }, expected: 'ambiguous' },
+    { body: { search: [], success: 1, warnings: {} }, expected: 'incomplete' },
+  ]
+  for (const fixture of cases) {
+    let requests = 0
+    const provider = new FreeSearchProvider({ engines: ['wikidata'], fetcher: async () => {
+      requests++
+      return Response.json(fixture.body)
+    } })
+    const outcome = await provider.lookupManufacturerOutcome({ manufacturer: name, collectionBudgetMs: 1000 })
+    assert.equal(outcome.kind, fixture.expected)
+    assert.equal(requests, 1)
+  }
+})
+
+void test('missing P856 and blocked response are never no_exact', async () => {
+  let calls = 0
+  const provider = new FreeSearchProvider({ engines: ['wikidata'], fetcher: async () => {
+    calls++
+    return calls === 1 ? Response.json({ search: [row], success: 1 }) : Response.json({ claims: {}, success: 1 })
+  } })
+  assert.equal((await provider.lookupManufacturerOutcome({ manufacturer: name, collectionBudgetMs: 1000 })).kind, 'unavailable')
+  assert.equal(calls, 2)
+  const blocked = new FreeSearchProvider({ engines: ['wikidata'], fetcher: async () => new Response('', { status: 429 }) })
+  assert.equal((await blocked.lookupManufacturerOutcome({ manufacturer: name, collectionBudgetMs: 1000 })).kind, 'cooldown')
+})
