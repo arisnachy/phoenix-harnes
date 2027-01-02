@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "e863c39d14176aa0a225f6a8edfb1b6c47d98330",
-  "publishedAt": "2027-01-02T09:42:41Z",
+  "sourceCommit": "7c89d4e853fab890b80dbf3be64d545f13f3ed72",
+  "publishedAt": "2027-01-02T11:12:47Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "7c89d4e853fab890b80dbf3be64d545f13f3ed72",
+      "publishedAt": "2027-01-02T11:12:47Z",
+      "summary": "Merge pull request #2944 from arisnachy/fix/native-form-technical-assessment-20270102",
+      "prNumber": 2944,
+      "changes": [
+        "fix: route native forms and evidence; preserve assessment identities"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "e863c39d14176aa0a225f6a8edfb1b6c47d98330",
       "publishedAt": "2027-01-02T09:42:41Z",
@@ -1560,17 +1570,6 @@
         "feat(ui): compact PHOENIX live updater terminal (#2616)",
         "fix(updates): make publication history refresh faster and show complete change counts (#2617)",
         "fix(local): demand-driven cognitive context and skill discovery (#2618)"
-      ],
-      "changesTruncated": false
-    },
-    {
-      "sha": "0c952f056edd82a0cb2996cfa888a1ef355ab3f0",
-      "publishedAt": "2026-12-10T22:02:39Z",
-      "summary": "Merge pull request #2615 from arisnachy/promotion/main-50628de6d7c21cb08fa7fb1bcc168333be1894af",
-      "prNumber": 2615,
-      "changes": [
-        "fix(ollama): prioritize native automatic acceleration (#2612)",
-        "fix(release): eliminate additional promotion credentials (#2614)"
       ],
       "changesTruncated": false
     }
