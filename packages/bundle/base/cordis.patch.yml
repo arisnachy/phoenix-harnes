@@ -707,7 +707,7 @@
       config:
         maxUrlLength: 2048
         maxResponseBytes: 1500000
-        maxBodyChars: 80000
+        maxBodyChars: 600000
         timeoutMs: 15000
         maxRedirects: 2
         allowPrivateNetworks: false

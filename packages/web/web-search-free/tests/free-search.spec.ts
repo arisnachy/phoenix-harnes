@@ -509,3 +509,16 @@ it('requires the requested attribute beyond a matching place or company name', a
   const result = await provider.search({ query: 'población de República Dominicana' })
   expect(result.sources.map(s => s.title)).toEqual(['Demografía de la República Dominicana'])
 })
+
+it('routes general headlines to same-day publisher articles even with expansion disabled', async () => {
+  const item = (url: string, date: Date) => '<item><title><![CDATA[Report]]></title><link>' + url
+    + '</link><pubDate>' + date.toUTCString() + '</pubDate><description>Context</description></item>'
+  const link = 'https://www.bbc.com/mundo/articles/example'
+  const provider = new FreeSearchProvider({ engines: ['bing', 'news'], fetcher: async () => new Response(
+    item('https://www.bbc.com/', new Date()) + item('https://evil.test/mundo/articles/example', new Date())
+    + item(link + '-old', new Date(0)) + item(link, new Date()),
+  ) })
+  const result = await provider.search({ query: 'noticias de hoy', allowQueryExpansion: false })
+  expect(result.sources.map(source => source.url)).toEqual([link])
+  expect(result.sources[0]?.snippet).toBe('Context')
+})

@@ -31,7 +31,7 @@ export { awaitSearchWork, constrainSearchResult, definitionSearchCode, definitio
   hasSearchLeadQuality, missingSearchAnchors, originalSearchRejection, preciseSearchAnchors,
   prioritizeSearchLeads, queryWithoutSearchOperators, requiresLiteralDefinitionQuery,
   searchConstraintNotice, searchConstraintsUnconfirmed,
-  searchQueryVariants, selectSearchLeads, technicalReferenceIntent } from './search-quality.ts'
+  headlinesOnly, searchQueryVariants, selectSearchLeads, technicalReferenceIntent } from './search-quality.ts'
 
 export { candidateUrl, organizationId, organizationResolution, websiteClaim } from './manufacturer.ts'
 

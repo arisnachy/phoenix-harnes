@@ -16,6 +16,7 @@ import org.commonmark.parser.Parser;
 import org.commonmark.ext.gfm.tables.*;
 import org.commonmark.ext.gfm.strikethrough.*;
 import java.util.Arrays;
+import org.json.*;
 
 /** Native CommonMark/GFM renderer. No WebView, remote image fetch, HTML execution or scripts. */
 final class MobileMarkdown {
@@ -40,7 +41,10 @@ final class MobileMarkdown {
     }
     private void block(Node n,LinearLayout box,int depth){
         if(n instanceof Heading){SpannableStringBuilder s=inline(n);span(s,new StyleSpan(Typeface.BOLD),0);TextView v=text(s,Math.max(16,23-((Heading)n).getLevel()*2));v.setPadding(0,dp(9),0,dp(4));box.addView(v);}
-        else if(n instanceof Paragraph){box.addView(text(inline(n),15));}
+        else if(n instanceof Paragraph){
+            CharSequence value=inline(n);
+            if(!canvas(value.toString(),box))box.addView(text(value,15));
+        }
         else if(n instanceof TableBlock){table(n,box);}
         else if(n instanceof FencedCodeBlock){code(((FencedCodeBlock)n).getLiteral(),box);}
         else if(n instanceof IndentedCodeBlock){code(((IndentedCodeBlock)n).getLiteral(),box);}
@@ -51,7 +55,79 @@ final class MobileMarkdown {
             LinearLayout row=new LinearLayout(context);row.setGravity(Gravity.TOP);TextView marker=text(n instanceof OrderedList?Integer.toString(i++)+".":"\u2022",15);marker.setTextColor(FIRE);row.addView(marker,new LinearLayout.LayoutParams(dp(26),-2));LinearLayout content=column();blocks(item,content,depth+1);row.addView(content,new LinearLayout.LayoutParams(0,-2,1));box.addView(row);}}
         else if(n.getFirstChild()!=null){blocks(n,box,depth+1);}
     }
-    private void code(String content,LinearLayout box){TextView v=text(content,13);v.setTypeface(Typeface.MONOSPACE);v.setTextColor(INK);v.setPadding(dp(10),dp(8),dp(10),dp(8));v.setBackground(background(0xfff3eee8,0xffe3d9cd,8));v.setHorizontallyScrolling(true);HorizontalScrollView sc=new HorizontalScrollView(context);sc.setFillViewport(true);sc.addView(v,new HorizontalScrollView.LayoutParams(-2,-2));box.addView(sc,new LinearLayout.LayoutParams(-1,-2));}
+    // Render only the declarative read-only subset. Never execute model actions or retrieve URLs.
+    private boolean canvas(String raw,LinearLayout parent){
+        if(raw.length()>48000 || !raw.contains("\"ui_canvas\"") || !raw.trim().startsWith("{"))return false;
+        try{
+            JSONTokener tokener=new JSONTokener(raw);
+            JSONObject root=new JSONObject(tokener);
+            if(tokener.nextClean()!=0 || !"ui_canvas".equals(root.opt("component")) || !Integer.valueOf(1).equals(root.opt("version")))return false;
+            JSONObject props=root.getJSONObject("props");
+            LinearLayout card=column();
+            card.setPadding(dp(12),dp(10),dp(12),dp(12));
+            card.setBackground(background(0xfffff7ef,0xffecdacc,16));
+            TextView title=text(props.getString("title"),17);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            card.addView(title);
+            nodes(props.getJSONArray("children"),card,0,new int[]{80},false);
+            parent.addView(card,new LinearLayout.LayoutParams(-1,-2));
+            return true;
+        }catch(JSONException|IllegalArgumentException invalid){return false;}
+        catch(StackOverflowError tooDeep){return false;}
+    }
+    private void nodes(JSONArray children,LinearLayout container,int depth,int[] remaining,boolean grid)throws JSONException{
+        if(depth>6 || children.length()==0 || children.length()>remaining[0])throw new JSONException("Canvas limit");
+        LinearLayout row=null;
+        for(int i=0;i<children.length();i++){
+            if(--remaining[0]<0)throw new JSONException("Canvas limit");
+            JSONObject node=children.getJSONObject(i);
+            String type=node.getString("type");
+            LinearLayout item=column();
+            switch(type){
+                case "group":
+                    nodes(node.getJSONArray("children"),item,depth+1,remaining,"grid".equals(node.optString("layout")));
+                    break;
+                case "metric": case "entity":
+                    item.setBackground(background(0xffffffff,0xfff1dfd2,12));
+                    item.setPadding(dp(10),dp(8),dp(10),dp(8));
+                    TextView label=text(node.getString(type.equals("metric")?"label":"name"),13);
+                    label.setTextColor(MUTED);
+                    item.addView(label);
+                    if(node.has("subtitle"))item.addView(text(node.getString("subtitle"),13));
+                    if(type.equals("metric")||node.has("value")){
+                        String number=node.getString("value");
+                        TextView value=text(number,number.length()>10?16:22);
+                        value.setTextColor(FIRE);
+                        value.setTypeface(Typeface.DEFAULT_BOLD);
+                        item.addView(value);
+                    }
+                    if(node.has("detail"))item.addView(text(node.getString("detail"),13));
+                    if(node.has("badge"))item.addView(text(node.getString("badge"),13));
+                    if(node.has("source"))item.addView(text(node.getString("source"),12));
+                    break;
+                case "divider":
+                    View line=new View(context);line.setBackgroundColor(0xffecdacc);item.addView(line,-1,dp(1));break;
+                case "text": case "heading": case "caption": case "badge": case "alert":
+                    if(node.has("title"))item.addView(text(node.getString("title"),16));
+                    TextView body=text(node.getString("text"),type.equals("caption")?13:15);
+                    if(type.equals("heading"))body.setTypeface(Typeface.DEFAULT_BOLD);
+                    if(type.equals("badge"))body.setTextColor(FIRE);
+                    item.addView(body);break;
+                default:throw new JSONException("Unsupported canvas");
+            }
+            boolean pair=grid && type.equals("metric") && context.getResources().getConfiguration().screenWidthDp>=360
+                && context.getResources().getConfiguration().fontScale<=1.2f;
+            if(!pair || row==null){
+                row=new LinearLayout(context);row.setOrientation(LinearLayout.HORIZONTAL);
+                container.addView(row,-1,-2);
+            }
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,1);
+            params.setMargins(dp(2),dp(3),dp(2),dp(3));
+            row.addView(item,params);
+            if(!pair || row.getChildCount()==2)row=null;
+        }
+    }
+    private void code(String content,LinearLayout box){if(canvas(content,box))return;TextView v=text(content,13);v.setTypeface(Typeface.MONOSPACE);v.setTextColor(INK);v.setPadding(dp(10),dp(8),dp(10),dp(8));v.setBackground(background(0xfff3eee8,0xffe3d9cd,8));v.setHorizontallyScrolling(true);HorizontalScrollView sc=new HorizontalScrollView(context);sc.setFillViewport(true);sc.addView(v,new HorizontalScrollView.LayoutParams(-2,-2));box.addView(sc,new LinearLayout.LayoutParams(-1,-2));}
     private void table(Node node,LinearLayout box){
         HorizontalScrollView sc=new HorizontalScrollView(context);sc.setFillViewport(true);TableLayout table=new TableLayout(context);table.setBackground(background(0xffe2d9cd,0xffe2d9cd,8));
         int rows=0;
