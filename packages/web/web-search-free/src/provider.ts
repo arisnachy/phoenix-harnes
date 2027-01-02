@@ -559,7 +559,9 @@ function discoveryPlan(query: string, expand: boolean) {
   const locale = language === 'en' ? 'hl=en&gl=US&ceid=US:en' : 'hl=es-419&gl=MX&ceid=MX:es-419'
   const feed = news ? 'https://news.google.com/rss/search?q=' + encodeURIComponent((terms.join(' ') || query) + range)
     + '&' + locale : ''
-  const location = expand ? /\b(?:capital|población|population) (?:de|of) ([\p{L}]+)(?=\s+(?:y|and)\b|[?.!,]?$)/iu.exec(query)?.[1] : undefined
+  const location = expand
+    ? /\b(?:capital|población|population) (?:de|of) ([\p{L}]+)(?=\s+(?:y|and)\b|[?.!,]?$)/iu.exec(query)?.[1]
+    : undefined
   const place = location && !/^(?:la|los|las|el|the|un|una)$/iu.test(location) ? tokens(location)[0] : undefined
   return { feed, terms, place, year, start, end, calendar, language, topic, news, single: words.length === 1 }
 }
@@ -572,21 +574,21 @@ function parseFeed(xml: string, plan: ReturnType<typeof discoveryPlan>): SearchH
     const date = new Date(/<pubDate>([^<]+)<\/pubDate>/u.exec(entry)?.[1] ?? '')
     if (!title || !/^https:\/\/news\.google\.com\/rss\/articles\//u.test(url) || !Number.isFinite(date.getTime())) continue
     if (plan.start !== undefined && plan.end !== undefined && (date.getTime() < plan.start || date.getTime() >= plan.end)) continue
-    items.push({ title, url, snippet: date.toISOString().slice(0, 10) + ' · ' + plan.calendar[date.getUTCMonth()] })
+    items.push({ title, url, snippet: date.toISOString().slice(0, 10) + ' · ' + (plan.calendar[date.getUTCMonth()] ?? '') })
   }
   return items
 }
 
 function rankDiscovery(hits: SearchHit[], plan: ReturnType<typeof discoveryPlan>): SearchHit[] {
   const seen = new Set<string>()
-  return hits.flatMap(hit => {
+  return hits.flatMap((hit) => {
     if (!URL.canParse(hit.url)) return []
     const url = new URL(hit.url)
     if (url.username || url.password || /\/(?:oauth2?|signin|login)(?:\/|$)/iu.test(url.pathname)) return []
     url.hash = ''
     if (seen.has(url.href)) return []
     seen.add(url.href)
-    const heading = new Set(tokens(hit.title ?? ''))
+    const heading = new Set(tokens(hit.title))
     const text = new Set([...heading, ...tokens(hit.snippet ?? '')])
     const matched = plan.terms.filter(term => text.has(term))
     if (plan.place && url.hostname.endsWith('.wikipedia.org') && heading.has(plan.place) && heading.size > 1
@@ -596,7 +598,8 @@ function rankDiscovery(hits: SearchHit[], plan: ReturnType<typeof discoveryPlan>
     if (plan.year && !text.has(plan.year) && plan.news) return []
     if (plan.news && plan.terms.length && !matched.length) return []
     if (!url.pathname.slice(1) && !url.search && plan.terms.length > 1 && matched.length < 2) return []
-    const score = (plan.place && heading.has(plan.place) ? heading.size === 1 ? 12 : 6 : 0) + matched.length + matched.filter(term => heading.has(term)).length * 2
+    const score = (plan.place && heading.has(plan.place) ? heading.size === 1 ? 12 : 6 : 0)
+      + matched.length + matched.filter(term => heading.has(term)).length * 2
       + (plan.year && heading.has(plan.year) ? 6 : plan.year && text.has(plan.year) ? 2 : 0)
     return [{ hit, score }]
   }).sort((a, b) => b.score - a.score).map(item => item.hit)

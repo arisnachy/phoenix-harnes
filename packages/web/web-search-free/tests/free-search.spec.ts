@@ -492,7 +492,7 @@ describe('topical discovery', () => {
 
   it('checks news topic, source and publication month independently', async () => {
     const item = (month: string, title: string) => '<item><title>' + title + '</title><link>https://news.google.com/rss/articles/'
-      + month + title.length + '</link><pubDate>10 ' + month + ' 2026 12:00:00 GMT</pubDate></item>'
+      + month + String(title.length) + '</link><pubDate>10 ' + month + ' 2026 12:00:00 GMT</pubDate></item>'
     const provider = new FreeSearchProvider({ engines: ['news'], fetcher: async () => new Response(
       item('Feb', 'Tecnología nueva') + item('Jan', 'Outlook') + item('Jan', 'Tecnología local'),
     ) })
