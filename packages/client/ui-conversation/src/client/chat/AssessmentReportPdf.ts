@@ -4,21 +4,62 @@
  * node service or data persistence. Each result is traceable to submitted values.
  */
 export interface AssessmentReportRow {
-  readonly question:string;readonly answer:string;readonly score?:number
+  readonly question:string
+  readonly answer:string
+  readonly score?:number
 }
 export interface AssessmentReportData {
-  readonly title:string;readonly discipline:string;readonly date:string
-  readonly participant:string;readonly professional:string;readonly context:string
-  readonly method:string;readonly version:string;readonly source:string
-  readonly score:string;readonly range:string;readonly classification:string
-  readonly limitations:readonly string[];readonly warnings:readonly string[]
-  readonly domains:readonly {label:string;value:string}[]
+  readonly title:string
+  readonly discipline:string
+  readonly date:string
+  readonly participant:string
+  readonly professional:string
+  readonly context:string
+  readonly method:string
+  readonly version:string
+  readonly source:string
+  readonly score:string
+  readonly range:string
+  readonly classification:string
+  readonly limitations:readonly string[]
+  readonly warnings:readonly string[]
+  readonly domains:readonly { label:string;value:string }[]
   readonly rows:readonly AssessmentReportRow[]
-  readonly observations:string;readonly recommendations:string
+  readonly observations:string
+  readonly recommendations:string
   readonly verified:boolean
   readonly functionalImpact?:string
   readonly clinicalGuidance?:readonly string[]
 }
+/** Shared limit for the identity fields in both assessment editors and PDF admission. */
+export const ASSESSMENT_IDENTITY_MAX_LENGTH=120
+/** A fixed, user-facing identity denial; never includes the submitted name in an error. */
+export class AssessmentIdentityError extends Error {}
+/** Identity exceeds the same bounded limit used by the editor. */
+export class AssessmentIdentityLengthError extends AssessmentIdentityError {
+  constructor() {
+    super('Los nombres de evaluado/a y profesional deben contener como m\u00e1ximo 120 caracteres. No se gener\u00f3 el informe.')
+    this.name='AssessmentIdentityLengthError'
+  }
+}
+/** The current PDF font/encoding cannot preserve the supplied identity exactly. */
+export class AssessmentIdentityEncodingError extends AssessmentIdentityError {
+  constructor() {
+    super('El PDF actual no puede reproducir uno de los nombres sin modificar caracteres o espacios. '
+      +'No se gener\u00f3 el informe.')
+    this.name='AssessmentIdentityEncodingError'
+  }
+}
+function identityText(value: unknown): string {
+  if(typeof value!=='string'||value.length>ASSESSMENT_IDENTITY_MAX_LENGTH)throw new AssessmentIdentityLengthError()
+  if(value==='')return 'No consignado'
+  // Reject normalized, unsupported, invisible or collapsed input instead of silently changing a clinical identity.
+  if(textBytes(value)!==value||/\p{C}/u.test(value)||value.replace(/\s+/gu,' ').trim()!==value)
+    throw new AssessmentIdentityEncodingError()
+  return value
+}
+// Helvetica's widest relevant glyphs fit comfortably in the 498pt identity text area at 9.5pt.
+const IDENTITY_LINE_CHARS=50
 const W=612,H=792
 const navy='#14293a',teal='#147c83',ink='#253344',gray='#697884',light='#e9f2f2',line='#d5e1e4'
 const PAD=52
@@ -55,10 +96,10 @@ function wrap(value:string,maxChars:number):string[]{
   if(current)output.push(current)
   return output.length?output:['-']
 }
-type Page = {content:string;y:number}
+type Page = { content:string;y:number }
 function newPage(pages:Page[],title:string):Page{
   const n=pages.length+1
-  const page:Page={content:'',y:703};pages.push(page)
+  const page:Page={ content:'',y:703 };pages.push(page)
   page.content+=fill(0,H-67,W,67,navy)
   page.content+=fill(0,H-72,W,5,teal)
   page.content+=fill(PAD,741,22,22,teal)
@@ -70,8 +111,13 @@ function newPage(pages:Page[],title:string):Page{
   page.content+=label('Página '+n,514,31,8,false,gray)
   return page
 }
+function currentPage(pages:Page[]):Page{
+  const page=pages[pages.length-1]
+  if(page===undefined)throw new Error('Assessment report has no active page')
+  return page
+}
 function ensure(pages:Page[],height:number,title:string):Page{
-  let last=pages[pages.length-1]!
+  let last=currentPage(pages)
   if(last.y-height<76)last=newPage(pages,title)
   return last
 }
@@ -82,23 +128,26 @@ function section(pages:Page[],title:string,reportTitle:string):void{
   p.y-=31
 }
 function paragraph(pages:Page[],value:string,reportTitle:string,options?:{
-  readonly bold?:boolean;readonly accent?:boolean;readonly size?:number
+  readonly bold?:boolean
+  readonly accent?:boolean
+  readonly size?:number
+  readonly maxChars?:number
 }):void{
   const size=options?.size??9.5
-  const chars=size>=11?75:92
+  const chars=options?.maxChars??(size>=11?75:92)
   for(const lineText of wrap(value,chars)){
     const p=ensure(pages,size+9,reportTitle)
     p.content+=label(lineText,PAD+5,p.y,size,options?.bold??false,options?.accent?teal:ink)
     p.y-=size+7
   }
-  pages[pages.length-1]!.y-=6
+  currentPage(pages).y-=6
 }
 /**
  * Full-width, multi-line key/value rows. Never truncate a patient's identity,
  * an instrument name, an evaluation field or a calculated domain result.
  */
-function row(pages:Page[],name:string,value:string,reportTitle:string):void{
-  const headings=wrap(name,94),values=wrap(value,94)
+function row(pages:Page[],name:string,value:string,reportTitle:string,maxChars=94):void{
+  const headings=wrap(name,94),values=wrap(value,maxChars)
   for(const heading of headings){
     const p=ensure(pages,19,reportTitle)
     p.content+=fill(PAD,p.y-8,W-PAD*2,19,'#edf3f4')
@@ -111,7 +160,7 @@ function row(pages:Page[],name:string,value:string,reportTitle:string):void{
     p.content+=label(entry,PAD+10,p.y,9.5,false,ink)
     p.y-=20
   }
-  pages[pages.length-1]!.y-=6
+  currentPage(pages).y-=6
 }
 /** A non-diagnostic graphic that displays the reported score on its declared range. */
 function scoreGauge(pages:Page[],score:string,range:string,title:string):void{
@@ -170,14 +219,15 @@ function pdfDocument(pages:readonly Page[]):Uint8Array<ArrayBuffer>{
 export function buildAssessmentPdfBytes(data:AssessmentReportData):Uint8Array<ArrayBuffer>{
   if(data.rows.length<1 || data.rows.length>250 || data.rows.some(r=>!r.answer.trim()))
     throw Error('No se puede emitir informe con respuestas incompletas.')
+  const participant=identityText(data.participant),professional=identityText(data.professional)
   const title='INFORME DE EVALUACIÓN'
   const pages:Page[]=[]
   newPage(pages,title)
   section(pages,'Identificación y trazabilidad',title)
   row(pages,'Instrumento',safe(data.title,120),title)
   row(pages,'Fecha',safe(data.date,60),title)
-  row(pages,'Evaluado/a',safe(data.participant,80),title)
-  row(pages,'Profesional',safe(data.professional,80),title)
+  row(pages,'Evaluado/a',participant,title,IDENTITY_LINE_CHARS)
+  row(pages,'Profesional',professional,title,IDENTITY_LINE_CHARS)
   row(pages,'Área',safe(data.discipline,80),title)
   section(pages,'Motivo y contexto',title)
   paragraph(pages,safe(data.context),title)
@@ -191,7 +241,7 @@ export function buildAssessmentPdfBytes(data:AssessmentReportData):Uint8Array<Ar
   p.y-=92
   scoreGauge(pages,data.score,data.range,title)
   section(pages,'Interpretación del instrumento',title)
-  paragraph(pages,safe(data.classification),title,{bold:true})
+  paragraph(pages,safe(data.classification),title,{ bold:true })
   paragraph(pages,'Esta clasificación describe las respuestas según la regla declarada. '
     +'No constituye por sí misma diagnóstico médico, psicológico o neuropsicológico.',title)
   if(data.functionalImpact){
@@ -208,7 +258,7 @@ export function buildAssessmentPdfBytes(data:AssessmentReportData):Uint8Array<Ar
   }
   if(data.warnings.length){
     section(pages,'Alertas y seguridad',title)
-    for(const warning of data.warnings)paragraph(pages,'ATENCIÓN: '+safe(warning,700),title,{bold:true})
+    for(const warning of data.warnings)paragraph(pages,'ATENCIÓN: '+safe(warning,700),title,{ bold:true })
   }
   section(pages,'Metodología',title)
   paragraph(pages,safe(data.method),title)
@@ -223,11 +273,18 @@ export function buildAssessmentPdfBytes(data:AssessmentReportData):Uint8Array<Ar
   paragraph(pages,'Fuente: '+safe(data.source,800),title)
   paragraph(pages,'Estado: '+(data.verified?'Instrumento de referencia; verificar pertinencia cultural y uso autorizado.':
     'Puntuación de formulario no verificada; no presentar como instrumento estandarizado.'),title)
-  section(pages,'Validación profesional',title)
-  paragraph(pages,'Estado documental: borrador calculado automáticamente. No equivale a informe firmado.',title)
-  paragraph(pages,'Profesional responsable: '+safe(data.professional,120),title)
-  paragraph(pages,'Firma, matrícula y sello: ______________________________________________',title)
-  paragraph(pages,'Fecha de revisión: __________________',title)
+  // Reserve the complete bounded signing block using the same line wrapping as paragraph().
+  // Otherwise the section title, responsible professional or signature can be orphaned on a different page.
+  const validationParagraphs=[
+    { text:'Estado documental: borrador calculado autom\u00e1ticamente. No equivale a informe firmado.',maxChars:92 },
+    { text:'Profesional responsable: '+professional,maxChars:IDENTITY_LINE_CHARS },
+    { text:'Firma, matr\u00edcula y sello: ______________________________________________',maxChars:92 },
+    { text:'Fecha de revisi\u00f3n: __________________',maxChars:92 },
+  ]
+  const validationHeight=41+validationParagraphs.reduce((height,entry)=>height+wrap(entry.text,entry.maxChars).length*18.5+6,0)
+  ensure(pages,validationHeight,title)
+  section(pages,'Validaci\u00f3n profesional',title)
+  for(const entry of validationParagraphs)paragraph(pages,entry.text,title,{ maxChars:entry.maxChars })
   newPage(pages,'ANEXO · FORMULARIO COMPLETADO')
   section(pages,'Respuestas originales (auditoría)',title)
   paragraph(pages,'Se transcriben todas las preguntas y las respuestas elegidas, sin resumir ni inferir. '
@@ -236,10 +293,10 @@ export function buildAssessmentPdfBytes(data:AssessmentReportData):Uint8Array<Ar
     row(pages,(i+1)+'. '+safe(answer.question,600),'Respuesta: '+safe(answer.answer,450)
       +(answer.score===undefined?'':' | Puntaje: '+answer.score),title)
   })
-  paragraph(pages,'Fin del anexo. Total de reactivos contestados: '+data.rows.length+'.',title,{bold:true})
+  paragraph(pages,'Fin del anexo. Total de reactivos contestados: '+data.rows.length+'.',title,{ bold:true })
   return pdfDocument(pages)
 }
 /** Browser download wrapper with no server and no implicit persistence. */
 export function generateAssessmentPdf(data:AssessmentReportData):Blob{
-  return new Blob([buildAssessmentPdfBytes(data)],{type:'application/pdf'})
+  return new Blob([buildAssessmentPdfBytes(data)],{ type:'application/pdf' })
 }

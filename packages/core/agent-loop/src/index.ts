@@ -427,7 +427,12 @@ export class AgentLoop extends Service implements AgentFactory {
       text: (context) => {
         if (context.omitTools === true) return ''
         const incoming = 'incomingUserText' in context ? context.incomingUserText : undefined
-        if (typeof incoming === 'string') return firstPassQualityGuidance(incoming)
+        if (typeof incoming === 'string') {
+          const exactNative = ctx.get('tools')?.isCurrentNativeLengthFormClaim(
+            context.scope, incoming, context.requestProvider,
+          ) === true
+          return firstPassQualityGuidance(incoming, exactNative)
+        }
         // Tool results must not evict the original acceptance checks from the
         // local prefix. Recover only human input within this turn, never grants.
         if (context.requestProvider !== 'phoenix-local') return ''

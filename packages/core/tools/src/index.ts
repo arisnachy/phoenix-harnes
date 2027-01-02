@@ -3,7 +3,7 @@ import { transferQualityReminders } from './native-quality-context.ts'
 export { nativeQualityHint, nativeQualityMutationReminder } from './native-quality-context.ts'
 import { canvasReceiptGuidance } from './canvas-receipt-window.ts'
 import { parseNaturalTechnicalDocument } from './technical-document-intent.ts'
-export { parseNaturalTechnicalDocument } from './technical-document-intent.ts'
+export { parseNaturalTechnicalDocument, parseFrontTechnicalDocument, type FrontTechnicalDocument } from './technical-document-intent.ts'
 import { environmentStartingTools, environmentProbeDenied } from './environment-awareness.ts'
 export type { EnvironmentObservation } from './environment-awareness.ts'
 import { recentCapabilityReceipt, recentSessionNumericTools } from './local-capability-history.js'
@@ -40,6 +40,8 @@ import { parsePublicNavigation, parsePublicReading, PUBLIC_BROWSER_NAVIGATE } fr
 
 import { contextualCanvasRevisionIntent, interactiveMiniAppIntent, type CanvasRevisionContext } from './interactive-mini-app.ts'
 export { interactiveMiniAppIntent } from './interactive-mini-app.ts'
+import { nativeLengthFormIntent } from './native-length-form-intent.ts'
+export { nativeLengthFormIntent } from './native-length-form-intent.ts'
 export { parsePublicNavigation, parsePublicReading, PUBLIC_BROWSER_NAVIGATE, type PublicNavigationRequest } from './public-navigation.ts'
 
 /**
@@ -2066,6 +2068,19 @@ export class ToolRuntime extends Service {
   private readonly actualHumanText = new WeakMap<ScopeKey,string>()
   private readonly hardwareHumanClaim = new WeakSet<ScopeKey>()
   private readonly technicalHumanClaim = new WeakSet<ScopeKey>()
+  private readonly nativeLengthFormHumanClaim = new WeakSet<ScopeKey>()
+
+  /** Exact current local root claim for presentation-only native form guidance.
+   * @param scope - Current request scope, never a caller-supplied identity.
+   * @param text - Current incoming user text.
+   * @param requestProvider - Actual resolved provider.
+   * @returns Whether the current claim supports the native-only presentation route.
+   */
+  isCurrentNativeLengthFormClaim(scope: ScopeKey | undefined, text: string, requestProvider?: string): boolean {
+    return scope !== undefined && this.modeFor(scope) !== 'code' && localDiscovery(scope, requestProvider)
+      && this.nativeLengthFormHumanClaim.has(scope) && this.actualHumanText.get(scope) === text
+      && this.ctx.get('agents')?.roots().some(root => root === scope && root.status === 'running') === true
+  }
 
   private imageIntent(scope: ScopeKey | undefined, text: string): boolean {
     if (scopedMediaExclusions(localDiscoveryText(text), 'image').forbidden) return false
@@ -2131,6 +2146,7 @@ export class ToolRuntime extends Service {
       else if (message.source.kind === 'user') this.nativeImageFirst.delete(agent)
       this.hardwareHumanClaim.delete(agent)
       this.technicalHumanClaim.delete(agent)
+      this.nativeLengthFormHumanClaim.delete(agent)
       if (message.source.kind !== 'user') {
         if (message.source.kind === 'plugin' && message.source.plugin === 'agent-loop'
           && this.lastHumanClaimTurn.get(agent) !== turn
@@ -2150,6 +2166,8 @@ export class ToolRuntime extends Service {
       this.actualHumanText.set(agent,text)
       if (message.content.length === 1 && message.content[0]?.type === 'text'
         && parseNaturalTechnicalDocument(text) !== undefined) this.technicalHumanClaim.add(agent)
+      if (message.content.length === 1 && message.content[0]?.type === 'text'
+        && nativeLengthFormIntent(text)) this.nativeLengthFormHumanClaim.add(agent)
       if (environmentStartingTools(text).includes(HARDWARE_DETAIL_TOOL)) this.hardwareHumanClaim.add(agent)
       this.semanticMedia.delete(agent)
       this.videoContinuation.delete(agent)
@@ -2293,6 +2311,7 @@ export class ToolRuntime extends Service {
         this.actualHumanText.delete(agent)
         this.hardwareHumanClaim.delete(agent)
         this.technicalHumanClaim.delete(agent)
+        this.nativeLengthFormHumanClaim.delete(agent)
         this.semanticMedia.delete(agent)
         this.imageCorrection.delete(agent)
         this.localHumanText.delete(agent)
@@ -3410,6 +3429,16 @@ export class ToolRuntime extends Service {
     // remains normal and all tool permission checks stay unchanged.
     if(scope!==undefined&&mode!=='code'&&requestProvider==='phoenix-local'&&this.nativeVideoReviewComplete.has(scope))
       return { schemas:[],knownNames:[...view.knownNames] }
+    // The reviewed native length form is declarative answer JSON, not an HTML tool.
+    // Presentation selection only, bound to the actual current human mission.
+    if (scope !== undefined && mode !== 'code' && localDiscovery(scope, requestProvider)
+      && this.nativeLengthFormHumanClaim.has(scope)
+      && this.ctx.get('agents')?.roots().some(root => root === scope && root.status === 'running')) {
+      const htmlPresentation = new Set(['phoenix_canvas', 'phoenix_website_preview'])
+      definitions = definitions.filter(definition => !htmlPresentation.has(definition.name))
+      const eager = this.eagerLocalTools.get(scope)
+      for (const name of htmlPresentation) eager?.delete(name)
+    }
     const visible = this.modelVisibleDefinitions(definitions, agent)
     if(scope!==undefined&&mode!=='code'&&requestProvider==='phoenix-local'){
       const evidence=visible.filter(def=>isVideoEvidenceTool(def.name)||LOCAL_EXPERT_TOOLS.has(def.name)).map(def=>def.name)

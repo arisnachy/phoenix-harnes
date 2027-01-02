@@ -427,3 +427,66 @@ void test('technical slices never certify a clipped identifier on an artificial 
   assert.equal(hasTechnicalReadIdentity(boundedTechnicalSlice(short, 0, 280), identity), false)
   assert.equal(hasTechnicalReadIdentity(boundedTechnicalSlice('Devices W-2145. Technical specifications', 0, 24), identity), true)
 })
+
+void test('bounded front technical identity corrects a software catalogue misclassification without losing explicit publisher', () => {
+  const prompts = [
+    'Intel Xeon W-2145: memoria DDR4 máxima soportada por el procesador, velocidades compatibles y soporte ECC según ark.intel.com',
+    'Intel Xeon W-2145 official specifications memory channels DDR4 max speed ECC support ark.intel.com',
+  ]
+  for (const q of prompts) {
+    const plan = planResearch(q, 'software')
+    assert.equal(plan.question, q)
+    assert.equal(plan.domain, 'general')
+    assert.equal(plan.totalBatches, 1)
+    assert.equal(plan.candidates.length, 0)
+    assert.ok(plan.queries.length >= 1 && plan.queries.length <= 3)
+    assert.ok(plan.queries.every(query => query.includes('"W-2145"') && query.includes('"Intel Xeon"')
+      && query.includes('site:ark.intel.com') && !query.includes('"DDR4 max"')))
+    assert.equal(planResearch(q, 'public_health').domain, 'public_health')
+  }
+  const generic = 'Acme Devices ZX900012-XN official specifications voltage power dimensions'
+  const plan = planResearch(generic, 'software')
+  assert.equal(plan.domain, 'general')
+  assert.ok(plan.queries.every(query => query.includes('ZX900012-XN') && query.includes('Acme Devices') && !query.includes('site:')))
+  assert.equal(planResearch('Python 3.12 API package installation documentation', 'software').domain, 'software')
+  assert.equal(planResearch('Intel Xeon W-2145 versus W-2146 official specifications', 'software').domain, 'software')
+})
+
+void test('literal publisher rejects off-host leads and final origin redirects; matching body is still required', async () => {
+  const q = 'Acme Devices ZX900012-XN official specifications voltage power dimensions docs.acme.com'
+  const wanted = 'https://docs.acme.com/exact'
+  const wrong = 'https://other.acme.com/exact'
+  const wrongPath = 'https://docs.acme.com/different-document'
+  const body = 'Acme Devices ZX900012-XN technical specifications. Voltage power dimensions. '.repeat(5)
+  for (const kind of ['success','redirect','wrong-path','wrong-body','wrong-topic','partial-topic','wrong-host'] as const) {
+    const fetches: string[] = [], searches: string[] = []
+    const web = {
+      async search(request: WebSearchRequest): Promise<WebSearchResult> {
+        searches.push(request.query)
+        return { sources: [{ url: kind === 'wrong-host' ? wrong : wanted, title: 'Acme Devices ZX900012-XN specifications' }], truncated: false }
+      },
+      async fetch(request: { url: string }): Promise<WebFetchResult> {
+        fetches.push(request.url)
+        const finalUrl = kind === 'redirect' ? wrong : kind === 'wrong-path' ? wrongPath : wanted
+        const visible = kind === 'wrong-body' ? body.replaceAll('ZX900012-XN','ZX900012-XX')
+          : kind === 'wrong-topic' ? body.replaceAll('Voltage power dimensions', 'Packaging warranty')
+            : kind === 'partial-topic' ? body.replaceAll('Voltage power dimensions', 'Voltage') : body
+        return result(finalUrl, visible)
+      },
+      async resolveManufacturer() { throw Error('must not widen literal host') },
+    }
+    const report = await investigateResearch({ web } as unknown as Pick<Context, 'web'>,
+      { question: q, domain: 'software' }, new AbortController().signal, planResearch, executeResearch)
+    assert.equal(report.readRelevantCount, kind === 'success' ? 1 : 0)
+    assert.ok(searches.every(query => query.includes('site:docs.acme.com')))
+    assert.deepEqual(fetches, kind === 'wrong-host' ? [] : [wanted])
+  }
+})
+
+void test('front technical identity demands literal requested facets in actual multilingual visible evidence', () => {
+  const identity = { model: 'W-2145', family: 'Intel Xeon', frontTopic: 'memoria DDR4 máxima soportada por el procesador, velocidades compatibles y soporte ECC' }
+  assert.equal(hasTechnicalReadIdentity('Intel Xeon W-2145. Max Memory Size, DDR4 memory speed, ECC support.', identity), true)
+  assert.equal(hasTechnicalReadIdentity('Intel Xeon W-2145. Technical specifications: memory size and DDR4 speed. Warranty.', identity), false)
+  assert.equal(hasTechnicalReadIdentity('Intel Xeon W-2145. Technical specifications: packaging and warranty.', identity), false)
+  assert.equal(hasTechnicalReadIdentity('Intel Xeon W-2145. Technical specifications: memory size, ECC support and DDR5 speed.', identity), false)
+})
