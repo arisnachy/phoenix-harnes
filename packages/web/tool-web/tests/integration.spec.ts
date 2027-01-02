@@ -1,3 +1,4 @@
+import type { Agent } from '@phoenix-ai/dsh-agent'
 /**
  * Integration: the real fetch backend (`dsh-web-fetch-http`) + a real search provider
  * (`dsh-web-search-exa`) + the real seam (`dsh-web`) + the model tool (`dsh-tool-web`) + the
@@ -178,5 +179,32 @@ describe('tool-call timeout returns TOOL_TIMEOUT (deadline wins over a slow fetc
       (e: unknown) => e as { code?: string },
     )
     expect(err?.code).toBe('WEB_FETCH_TIMEOUT')
+  })
+})
+
+describe('bounded article reading through the registry', () => {
+  it.each(['web_search', 'research_search'])('reads the body for %s and rejects a real challenge', async (name) => {
+    const question = 'población de República Dominicana'
+    const title = 'Población de República Dominicana'
+    const agent = { session: { events: [{ type: 'turn/start' }], append: () => ({}) } } as unknown as Agent
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ results: ['one', 'two', 'three'].map(id => ({
+      url: 'https://' + id + '.test/article', title, highlights: [title],
+    })) })))
+    const read = vi.spyOn(ctx.web, 'fetch').mockImplementation(async ({ url }) => ({
+      url, statusCode: 200, truncated: false,
+      body: { kind: 'html', content: (url.includes('two.test')
+        ? '<title>Access denied</title>Hidden information'
+        : '<script>{"wgConfirmEditCaptchaNeededForGenericEdit":"hcaptcha","wgConfirmEditHCaptchaSiteKey":"key"}</script>')
+        + '<p data-test=\'{"key":"x > privateAttribute"}\'>La población de República Dominicana en el censo de prueba es de 123456 '
+        + 'habitantes. El informe incluye datos sobre población y metodología censal.</p>' },
+    }))
+    const out = await ctx.tools.execute({ name, callId: CallId('passages'), signal: testToolSignal, agent,
+      arguments: name === 'web_search' ? { queries: [question] } : { question } })
+    expect(out.isError).toBe(false)
+    expect(read).toHaveBeenCalledTimes(2)
+    const rendered = JSON.stringify(out.content)
+    expect(rendered).toContain('123456')
+    expect(rendered).not.toContain('privateAttribute')
+    expect(rendered).not.toContain('Hidden information')
   })
 })

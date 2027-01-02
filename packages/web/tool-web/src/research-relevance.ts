@@ -211,7 +211,10 @@ export function hasResearchReadContext(question: string, excerpt: string): boole
  * @returns True for known human-verification responses.
  */
 export function isBlockedResearchBody(body: string): boolean {
+  // MediaWiki advertises edit-only CAPTCHA configuration even to public readers.
   const start = body.slice(0, 8000)
+    .replace(/"wgConfirmEditCaptchaNeededForGenericEdit"\s*:\s*"hcaptcha"/gu, '')
+    .replace(/"wgConfirmEditHCaptchaSiteKey"/gu, '')
   return /<title[^>]*>\s*(?:just a moment|captcha|access denied)/iu.test(start)
     || /cf-chl|g-recaptcha|hcaptcha|verify you are human|checking your browser|unusual traffic|robot verification/iu.test(start)
 }
@@ -224,11 +227,11 @@ export function isBlockedResearchBody(body: string): boolean {
  * @returns Plain text excerpt with script, navigation and markup removed.
  */
 export function readableResearchExcerpt(body: string, kind: 'html' | 'text', maxChars = 1600): string {
-  const bounded = body.slice(0, 48_000)
+  const bounded = body.slice(0, kind === 'html' ? 200_000 : 48_000)
   const content = kind === 'html'
-    ? bounded.replace(/<(script|style|nav|footer|header)\b[^>]*>[\s\S]*?<\/\1>/giu, ' ')
+    ? bounded.replace(/<(script|style|nav|footer|header|head)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/giu, ' ')
       .replace(/<!--[^]*?-->/gu, ' ')
-      .replace(/<[^>]*>/gu, ' ')
+      .replace(/<(?:[^<>"']|"[^"]*"|'[^']*')*(?:>|$)/gu, ' ')
     : bounded
   const namedEntities = new Map([
     ['&nbsp;', ' '], ['&amp;', '&'], ['&lt;', '<'], ['&gt;', '>'], ['&quot;', '"'],
