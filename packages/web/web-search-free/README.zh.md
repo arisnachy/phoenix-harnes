@@ -6,6 +6,8 @@ PHOENIX 的无密钥搜索提供程序。按顺序查询 Bing HTML 和 DuckDuckG
 
 不存储凭据，也不会把反机器人页面当作引用。
 
+Wikidata 的公开实体搜索 API 仅用于具有明确上下文的简短别名定义。请求只发送别名和语言，不发送完整上下文；精确匹配与相关性在本地评估。结果只是发现线索，并非已核实的事实。复合查询或包含排除条件的查询保留原始字面查询；有歧义的别名保留多个候选项，而不自动选定答案。
+
 ## Model Experience
 
 ### Conversation tool result, indirectly
